@@ -112,8 +112,25 @@
             font-size: 13px;
         }
 
-        .return-row td {
-            color: #c0392b;
+        .return-row td,
+        .returned-row,
+        .returned-row td,
+        .returned-badge {
+            color: #dc2626 !important;
+            font-weight: bold !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+
+        @media print {
+            .returned-row,
+            .returned-row td,
+            .returned-badge {
+                color: #dc2626 !important;
+                font-weight: bold !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
         }
 
         .footer-bar {
@@ -301,39 +318,46 @@
                     $discountreturn = 0;
                 @endphp
 
-                @foreach (App\Models\sales::where('invoice_id', $data['invoiceData']->id)->get() as $product)
-                    @if ($product->quantity != 0)
-                        @php $i++; @endphp
-                        <tr>
-                            <td>{{ number_format(($product->Unit_Price * $product->quantity) - $product->Discount_Value, 2, '.', '') }}</td>
-                            <td>{{ number_format($product->Discount_Value, 2, '.', '') }}</td>
-                            <td>{{ number_format($product->Unit_Price * $product->quantity, 2, '.', '') }}</td>
-                            <td>{{ number_format($product->Unit_Price, 2, '.', '') }}</td>
-                            <td>{{ $product->quantity }}</td>
-                            <td>{{ $product->productData->product_name }}</td>
-                            <td dir="rtl">{{ $product->productData->Product_Code }}</td>
-                            <td>{{ $i }}</td>
-                        </tr>
-                    @endif
+                @foreach ($data['salesData'] ?? App\Models\sales::where('invoice_id', $data['invoiceData']->id)->with('productData')->get() as $product)
+                    @php
+                        $i++;
+                        $returned_qty = (float)($product->returned_qty ?? $product->quantityreturn ?? 0);
+                        $current_qty = (float)($product->quantity ?? 0);
+                        $return_status = $product->return_status ?? ($current_qty <= 0 ? 'full' : ($returned_qty > 0 ? 'partial' : 'none'));
+                        if ($return_status == 'full' && $returned_qty <= 0) {
+                            $returned_qty = (float)($product->reamingQuantity ?? 0);
+                        }
+                        $is_returned = ($return_status === 'full' || $return_status === 'partial');
+                        $total_row_befor_tax = max(0, round(($product->Unit_Price * $product->quantity) - $product->Discount_Value, 2));
+                    @endphp
+                    <tr class="{{ $is_returned ? 'returned-row' : '' }}" {!! $is_returned ? 'style="color: #dc2626 !important; font-weight: bold !important;"' : '' !!}>
+                        <td>{{ number_format($total_row_befor_tax, 2, '.', '') }}</td>
+                        <td>{{ number_format($product->Discount_Value, 2, '.', '') }}</td>
+                        <td>{{ number_format($product->Unit_Price * $product->quantity, 2, '.', '') }}</td>
+                        <td>{{ number_format($product->Unit_Price, 2, '.', '') }}</td>
+                        <td>
+                            {{ $product->quantity }}
+                            @if($return_status === 'full' && $returned_qty > 0)
+                                <br><small class="returned-badge" style="font-size: 10px; color: #dc2626 !important;">(مرتجع: {{ $returned_qty }})</small>
+                            @endif
+                        </td>
+                        <td>
+                            {{ $product->productData->product_name ?? $product->product_name ?? '-' }}
+                            @if($return_status === 'full')
+                                <span class="returned-badge" style="color: #dc2626 !important; font-weight: bold !important;">(مرتجع بالكامل)</span>
+                            @elseif($return_status === 'partial')
+                                <span class="returned-badge" style="color: #dc2626 !important; font-weight: bold !important;">(مرتجع جزئي: تم إرجاع {{ $returned_qty }})</span>
+                            @endif
+                        </td>
+                        <td dir="rtl">{{ $product->productData->Product_Code ?? '-' }}</td>
+                        <td>{{ $i }}</td>
+                    </tr>
                 @endforeach
 
                 @foreach (App\Models\return_sales::where('invoice_id', $data['invoiceData']->id)->get() as $product)
                     @php
-                        $i++;
                         $discountreturn += $product->discountvalue + $product->discountoninvoice;
                     @endphp
-                    @if ($product->return_quantity != 0)
-                        <tr class="return-row">
-                            <td>{{ number_format((float) (($product->return_Unit_Price * $product->return_quantity) - $product->discountvalue), 2, '.', '') }}</td>
-                            <td>{{ number_format((float) $product->discountvalue, 2, '.', '') }}</td>
-                            <td>{{ number_format((float) $product->return_Unit_Price * $product->return_quantity, 2, '.', '') }}</td>
-                            <td>{{ number_format($product->return_Unit_Price, 2, '.', '') }}</td>
-                            <td>{{ $product->return_quantity }}</td>
-                            <td>{{ $product->productData->product_name }}</td>
-                            <td dir="rtl">{{ $product->productData->Product_Code }}</td>
-                            <td>{{ $i }}</td>
-                        </tr>
-                    @endif
                 @endforeach
             </tbody>
         </table>

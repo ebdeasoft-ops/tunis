@@ -394,8 +394,34 @@ public function previousSales_not_sended_Invoices_all_branchs()
         $avtSaleRate = Avt::find(1);
 
 
-        $saleData = sales::where("invoice_id", $request->show_invoice_number)->where('quantity', '!=', 0)->get();
+        $saleData = sales::where("invoice_id", $request->show_invoice_number)->with('productData')->get();
         $InvoiceData = invoices::find($request->show_invoice_number);
+
+        if ($InvoiceData) {
+            $returnsByProduct = return_sales::where('invoice_id', $InvoiceData->id)
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(return_quantity) as total_returned')
+                ->pluck('total_returned', 'product_id');
+
+            foreach ($saleData as $sale) {
+                $dbReturned = (float) ($returnsByProduct[$sale->product_id] ?? 0);
+                $saleReturned = (float) ($sale->quantityreturn ?? 0);
+                $sale->returned_qty = max($dbReturned, $saleReturned);
+
+                $currentQty = (float) ($sale->quantity ?? 0);
+
+                if ($currentQty <= 0) {
+                    $sale->return_status = 'full';
+                    if ($sale->returned_qty <= 0) {
+                        $sale->returned_qty = (float) ($sale->reamingQuantity ?? 0);
+                    }
+                } elseif ($sale->returned_qty > 0 && $currentQty > 0) {
+                    $sale->return_status = 'partial';
+                } else {
+                    $sale->return_status = 'none';
+                }
+            }
+        }
         $st = \App\Support\SalesInvoiceTotals::fromInvoice($InvoiceData, $avtSaleRate->AVT ?? null);
         $data = [
             "invoicetotal_price" => $st['net'],
@@ -4936,7 +4962,34 @@ public function generate_pdf($request)
          abort(404, 'Invoice not found');
     }
 
-    $saleData =sales::where("invoice_id", $request)->where('quantity', '!=', 0)->get();
+    // جلب كافة بنود الفاتورة دون استبعاد الأصناف المرتجعة
+    $saleData = sales::where("invoice_id", $request)->with('productData')->get();
+
+    // جلب كميات المرتجع لكل صنف من جدول return_sales للفاتورة
+    $returnsByProduct = return_sales::where('invoice_id', $request)
+        ->groupBy('product_id')
+        ->selectRaw('product_id, SUM(return_quantity) as total_returned')
+        ->pluck('total_returned', 'product_id');
+
+    // حساب كمية وحالة المرتجع لكل بند
+    foreach ($saleData as $sale) {
+        $dbReturned = (float) ($returnsByProduct[$sale->product_id] ?? 0);
+        $saleReturned = (float) ($sale->quantityreturn ?? 0);
+        $sale->returned_qty = max($dbReturned, $saleReturned);
+
+        $currentQty = (float) ($sale->quantity ?? 0);
+
+        if ($currentQty <= 0) {
+            $sale->return_status = 'full'; // مرتجع بالكامل
+            if ($sale->returned_qty <= 0) {
+                $sale->returned_qty = (float) ($sale->reamingQuantity ?? 0);
+            }
+        } elseif ($sale->returned_qty > 0 && $currentQty > 0) {
+            $sale->return_status = 'partial'; // مرتجع جزئي
+        } else {
+            $sale->return_status = 'none'; // لم يُرجع
+        }
+    }
     $setting = system_setting::find(1);
 
     // 2. حساب إجمالي الفاتورة الفعلي المدفوع (شامل الضريبة)
@@ -5021,14 +5074,40 @@ public function showInvoice($request)
     App::setLocale(LaravelLocalization::getCurrentLocale());
 
     $avtSaleRate = Avt::find(1);
-    $saleData =sales::where("invoice_id", $request)->get();
+    $saleData = sales::where("invoice_id", $request)->with('productData')->get();
     $InvoiceData = invoices::find($request);
+
+    if ($InvoiceData) {
+        $returnsByProduct = return_sales::where('invoice_id', $InvoiceData->id)
+            ->groupBy('product_id')
+            ->selectRaw('product_id, SUM(return_quantity) as total_returned')
+            ->pluck('total_returned', 'product_id');
+
+        foreach ($saleData as $sale) {
+            $dbReturned = (float) ($returnsByProduct[$sale->product_id] ?? 0);
+            $saleReturned = (float) ($sale->quantityreturn ?? 0);
+            $sale->returned_qty = max($dbReturned, $saleReturned);
+
+            $currentQty = (float) ($sale->quantity ?? 0);
+
+            if ($currentQty <= 0) {
+                $sale->return_status = 'full';
+                if ($sale->returned_qty <= 0) {
+                    $sale->returned_qty = (float) ($sale->reamingQuantity ?? 0);
+                }
+            } elseif ($sale->returned_qty > 0 && $currentQty > 0) {
+                $sale->return_status = 'partial';
+            } else {
+                $sale->return_status = 'none';
+            }
+        }
+    }
 
     $st = \App\Support\SalesInvoiceTotals::fromInvoice($InvoiceData, $avtSaleRate->AVT ?? null);
     $data = [
         "invoicetotal_price"       => $st['net'],
         "invoicetotal_addedvalue"   => $st['vat'],
-        "invoicetotal_discount"     => $InvoiceData->discount,
+        "invoicetotal_discount"     => $InvoiceData ? $InvoiceData->discount : 0,
         'salesData'                 => $saleData,
         'invoiceData'               => $InvoiceData,
     ];
@@ -5073,8 +5152,34 @@ public function changePaymethodIninvoice($orderId, $paymentMethod)
         $avtSaleRate = Avt::find(1);
 
 
-        $saleData = sales::where("invoice_id", $request->show_invoice_number)->where('quantity', '!=', 0)->get();
+        $saleData = sales::where("invoice_id", $request->show_invoice_number)->with('productData')->get();
         $InvoiceData = invoices::find($request->show_invoice_number);
+
+        if ($InvoiceData) {
+            $returnsByProduct = return_sales::where('invoice_id', $InvoiceData->id)
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(return_quantity) as total_returned')
+                ->pluck('total_returned', 'product_id');
+
+            foreach ($saleData as $sale) {
+                $dbReturned = (float) ($returnsByProduct[$sale->product_id] ?? 0);
+                $saleReturned = (float) ($sale->quantityreturn ?? 0);
+                $sale->returned_qty = max($dbReturned, $saleReturned);
+
+                $currentQty = (float) ($sale->quantity ?? 0);
+
+                if ($currentQty <= 0) {
+                    $sale->return_status = 'full';
+                    if ($sale->returned_qty <= 0) {
+                        $sale->returned_qty = (float) ($sale->reamingQuantity ?? 0);
+                    }
+                } elseif ($sale->returned_qty > 0 && $currentQty > 0) {
+                    $sale->return_status = 'partial';
+                } else {
+                    $sale->return_status = 'none';
+                }
+            }
+        }
         $st = \App\Support\SalesInvoiceTotals::fromInvoice($InvoiceData, $avtSaleRate->AVT ?? null);
         $totAL = number_format($st['total'], 2);
 

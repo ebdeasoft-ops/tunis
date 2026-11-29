@@ -1612,7 +1612,7 @@ $data = resource_purchases::where('save', 1)
     $sales = sales::with(['invoice.customer', 'productData'])
         ->where('product_id', $productId)
         ->where('save', 1)
-        ->where('numberofpice','!=', 0)
+        ->where('quantity','!=', 0)
         ->get();
 
     $return_sales = return_sales::with(['invoice.customer', 'productData'])

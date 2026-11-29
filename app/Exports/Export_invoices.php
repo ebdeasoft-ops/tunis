@@ -9,17 +9,21 @@ use Maatwebsite\Excel\Concerns\WithHeadings;
 
 class Export_invoices implements FromCollection, WithHeadings
 {
-    public $branch, $pay, $startat, $end_at;
+    public $branch, $pay, $startat, $end_at, $customer_id;
 
-    public function __construct($branch, $pay, $startat, $end_at) {
+    public function __construct($branch, $pay, $startat, $end_at, $customer_id = '-') {
         $this->branch = $branch;
         $this->pay = $pay;
         $this->startat = $startat;
         $this->end_at = $end_at;
+        $this->customer_id = $customer_id;
     }
 
     public function collection()
     {
+        ini_set('memory_limit', '512M');
+        set_time_limit(300);
+
         $data = [];
         
         // عدادات المجاميع النهائية لأسفل الملف
@@ -29,14 +33,19 @@ class Export_invoices implements FromCollection, WithHeadings
         $total_transfer = 0; // عداد التحويل البنكي
         $total_all = 0;
 
-        // جلب البيانات مع العميل لتجنب الانهيار والبطء (N+1 Problem)
-        $query = invoices::with('customer')
-            ->whereDate('created_at', '>=', $this->startat)
-            ->whereDate('created_at', '<=', $this->end_at)
+        // جلب البيانات مع العميل واختيار الأعمدة المطلوبة فقط بدون تحميل حقول الـ XML الثقيلة
+        $startDate = substr($this->startat, 0, 10);
+        $endDate   = substr($this->end_at, 0, 10);
+
+        $query = invoices::with('customer:id,name')
+            ->select(['id', 'customer_id', 'Price', 'discount', 'cashamount', 'bankamount', 'creaditamount', 'Bank_transfer', 'created_at'])
+            ->whereDate('created_at', '>=', $startDate)
+            ->whereDate('created_at', '<=', $endDate)
             ->where('save', 1);
 
-        if ($this->branch != "-") { $query->where('branchs_id', $this->branch); }
-        if ($this->pay != "-") { $query->where('Pay', $this->pay); }
+        if ($this->branch && $this->branch != "-") { $query->where('branchs_id', $this->branch); }
+        if ($this->pay && $this->pay != "-") { $query->where('Pay', $this->pay); }
+        if ($this->customer_id && $this->customer_id != "-") { $query->where('customer_id', $this->customer_id); }
 
         $Invoices = $query->get();
 

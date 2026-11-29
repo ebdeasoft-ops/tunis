@@ -587,9 +587,9 @@ Route::middleware([
         Route::post('/search_Requestـoffersـfromـsuppliers', 'search_Request_offers_from_suppliers');
         Route::post('/employeeSalesSearch', 'employeeSalesSearch');
         Route::get('/printInvoicesReport/{branch}/{paymethod}/{startat}/{endat}/{customer_id}', 'printInvoicesReport');
-        Route::get('/Invoices_export/{branch}/{paymethod}/{startat}/{endat}', 'printInvoicesReport_export');
+        Route::get('/Invoices_export/{branch}/{paymethod}/{startat}/{endat}/{customer_id?}', 'printInvoicesReport_export');
         Route::get('/Invoices_purchases_export/{branch}/{paymethod}/{SUPPLIER}/{startat}/{endat}', 'Invoices_purchases_export');
-        Route::get('/printInvoicesReport_export/{branch}/{paymethod}/{startat}/{endat}', 'printInvoicesReport_export');
+        Route::get('/printInvoicesReport_export/{branch}/{paymethod}/{startat}/{endat}/{customer_id?}', 'printInvoicesReport_export');
         Route::get('/printInvoicesAllItemsWithReturned/{id}', 'printInvoicesAllItemsWithReturned');
         Route::get('/report_returns_sale', 'report_returns_sale');
         Route::post('/search_report_returns_sale', 'search_report_returns_sale');

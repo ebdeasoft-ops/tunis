@@ -87,7 +87,7 @@
                                 <label class="form-label font-weight-bold text-muted">{{ __('home.searchbyclientname') }}</label>
                                 <select class="form-control select2" name="UserId" required>
                                     <option value="-">{{ __('home.searchbyclientname') }}</option>
-                                    @foreach (App\Models\customers::all() as $customer)
+                                    @foreach (App\Models\customers::select('id', 'name')->get() as $customer)
                                         <option value="{{ $customer->id }}" {{ (isset($customer_id) && $customer_id == $customer->id) ? 'selected' : '' }}>
                                             {{ $customer->name }}
                                         </option>
@@ -102,7 +102,7 @@
                                     <option value="{{ Auth()->user()->branch->id }}">{{ Auth()->user()->branch->name }}</option>
                                     @can('System setting')
                                         <option value="-">{{ __('users.allbranchs') }}</option>
-                                        @foreach (App\Models\branchs::all() as $branch)
+                                        @foreach (App\Models\branchs::select('id', 'name')->get() as $branch)
                                             <option value="{{ $branch->id }}">{{ $branch->name }}</option>
                                         @endforeach
                                     @endcan
@@ -137,25 +137,24 @@
                 @if (isset($Invoices))
                     <div class="card-body pt-0">
                         @php
-                            $userId = 0;
-                            $count = 0;
-                            $startat = '';
-                            $endat = '';
-                            $total = 0;
-                            $totaldiscount = 0;
                             $avt = App\Models\Avt::find(1);
                             $saleavt = $avt ? $avt->AVT : 0;
 
-                            // تصفير المجاميع قبل بداية اللوب لتفادي أي قيم قديمة
-                            $totalCashAmount = 0;
-                            $totalNetworkAmount = 0;
-                            $totalBankTransferAmount = 0;
-                            $totalCreditAmount = 0;
+                            // استخدام المجاميع المحسوبة مباشرة عبر SQL لكامل نتائج البحث بدقة وسرعة
+                            $totalCashAmount         = $totals->total_cash ?? 0;
+                            $totalNetworkAmount      = $totals->total_network ?? 0;
+                            $totalBankTransferAmount = $totals->total_bank_transfer ?? 0;
+                            $totalCreditAmount       = $totals->total_credit ?? 0;
+                            $total                   = $totals->grand_total ?? 0;
+                            $totaldiscount           = $totals->total_discount ?? 0;
+
+                            $startat = $startat ?? $start_at ?? '';
+                            $endat   = $endat ?? $end_at ?? '';
                         @endphp
 
                         <!-- جدول عرض الفواتير -->
                         <div class="table-responsive hoverable-table mt-3">
-                          <table class="table text-md-nowrap table-hover border-top-0" id="example1" data-page-length='50' style="text-align: center;">
+                          <table class="table text-md-nowrap table-hover border-top-0" id="salesReportTable" style="text-align: center;">
                                 <thead>
                                     <tr class="bg-light">
                                         <th style="color: #FF4F1F; font-weight: bold;">{{ __('home.Invoice_no') }}</th>
@@ -175,29 +174,13 @@
                                 <tbody>
                                     @foreach ($Invoices as $product)
                                         @php
-                                            $totaldiscount += $product->discount;
-
-                                            $cashAmount    = $product->cashamount;
-                                            $networkAmount = $product->bankamount;
-                                            $Bank_transfer = $product->Bank_transfer;
-                                            $creditAmount  = $product->creaditamount;
+                                            $cashAmount    = $product->cashamount ?? 0;
+                                            $networkAmount = $product->bankamount ?? 0;
+                                            $Bank_transfer = $product->Bank_transfer ?? 0;
+                                            $creditAmount  = $product->creaditamount ?? 0;
 
                                             // شامل التحويل البنكي ضمن إجمالي الفاتورة
                                             $invoiceTotal = $cashAmount + $networkAmount + $Bank_transfer + $creditAmount;
-                                            $total += $invoiceTotal;
-
-                                            // مجاميع لعرضها أسفل الجدول
-                                            $totalCashAmount         += $cashAmount;
-                                            $totalNetworkAmount      += $networkAmount;
-                                            $totalBankTransferAmount += $Bank_transfer;
-                                            $totalCreditAmount       += $creditAmount;
-
-                                            if ($count == 0) {
-                                                $userId = $product->user_id;
-                                                $startat = $product->created_at;
-                                            }
-                                            $endat = $product->created_at;
-                                            $count++;
 
                                             $pays = match($product->Pay) {
                                                 'Cash' => __('report.cash'),
@@ -213,14 +196,14 @@
                                             <td dir="ltr">{{ $product->customer->name ?? '-' }}</td>
                                             <td>{{ $product->created_at }}</td>
                                             <td>{{ $product->branch->name ?? '-' }}</td>
-                                            <td class="font-weight-bold text-success">{{ $invoiceTotal }}</td>
+                                            <td class="font-weight-bold text-success">{{ number_format($invoiceTotal, 2) }}</td>
                                             <td>
                                                 <span class="badge badge-pill badge-light px-2 py-1">{{ $pays }}</span>
                                             </td>
-                                            <td>{{ $cashAmount > 0 ? $cashAmount: '-' }}</td>
-                                            <td>{{ $networkAmount > 0 ? $networkAmount : '-' }}</td>
-                                            <td>{{ $Bank_transfer > 0 ? $Bank_transfer: '-' }}</td>
-                                            <td>{{ $creditAmount > 0 ?$creditAmount: '-' }}</td>
+                                            <td>{{ $cashAmount > 0 ? number_format($cashAmount, 2) : '-' }}</td>
+                                            <td>{{ $networkAmount > 0 ? number_format($networkAmount, 2) : '-' }}</td>
+                                            <td>{{ $Bank_transfer > 0 ? number_format($Bank_transfer, 2) : '-' }}</td>
+                                            <td>{{ $creditAmount > 0 ? number_format($creditAmount, 2) : '-' }}</td>
                                             <td>
                                                 <a class="btn btn-sm btn-outline-primary" href="{{ url('showInvoiceRecent/' . $product->id) }}">
                                                     <i class="fas fa-print ml-1"></i> {{ __('home.show') }}
@@ -232,7 +215,17 @@
                             </table>
                         </div>
 
-                        <!-- جدول إجمالي المبالغ حسب طريقة الدفع -->
+                        <!-- ترقيم الصفحات (Pagination) -->
+                        <div class="d-flex justify-content-between align-items-center mt-3 mb-3 flex-wrap">
+                            <div class="text-muted font-weight-bold">
+                                عرض {{ $Invoices->firstItem() ?? 0 }} إلى {{ $Invoices->lastItem() ?? 0 }} من إجمالي {{ $Invoices->total() }} فاتورة
+                            </div>
+                            <div>
+                                {{ $Invoices->links('pagination::bootstrap-4') }}
+                            </div>
+                        </div>
+
+                        <!-- جدول إجمالي المبالغ حسب طريقة الدفع لكامل نتائج البحث -->
                         <div class="row justify-content-end mt-4">
                             <div class="col-md-8">
                                 <div class="table-responsive">
@@ -260,22 +253,29 @@
                             </div>
                         </div>
 
-                        <!-- أزرار الطباعة -->
+                        <!-- أزرار التصدير والطباعة -->
                         @php
-                            // معالجة آمنة لتفادي أخطاء الـ Array في روابط الطباعة إذا لم يتم تمريرهم بشكل مصفوفة
                             $printPay = is_array($pay ?? null) ? $pay : [0 => ($pay ?? '-'), 1 => '-'];
                             $printCustomerId = $customer_id ?? ($UserId ?? '-');
                         @endphp
 
-                        <div class="d-flex justify-content-center mt-4 mb-3">
-                            <a class="btn btn-info px-4 py-2 shadow-sm text-white d-flex align-items-center ml-2"
+                        <div class="d-flex justify-content-center mt-4 mb-3 flex-wrap">
+                            <!-- زر تصدير إكسيل -->
+                            <a class="btn btn-success px-4 py-2 shadow-sm text-white d-flex align-items-center ml-2 mb-2"
+                               style="background-color: #28a745; border-radius: 8px; font-size: 16px;"
+                               href="{{ url('printInvoicesReport_export/' . ($printPay[1] ?? '-') . '/' . ($printPay[0] ?? '-') . '/' . $startat . '/' . $endat . '/' . $printCustomerId) }}">
+                                <i class="fas fa-file-excel ml-2" style="font-size: 18px;"></i>
+                                تصدير إكسيل (Excel)
+                            </a>
+
+                            <a class="btn btn-info px-4 py-2 shadow-sm text-white d-flex align-items-center ml-2 mb-2"
                                style="background-color: #419BB2; border-radius: 8px; font-size: 16px;"
                                href="{{ url('printInvoicesReport/' . ($printPay[1] ?? '-') . '/' . ($printPay[0] ?? '-') . '/' . $startat . '/' . $endat . '/' . $printCustomerId) }}">
                                 <i class="fas fa-print ml-2" style="font-size: 18px;"></i>
                                 {{ __('home.print') }}
                             </a>
 
-                            <a class="btn btn-info px-4 py-2 shadow-sm text-white d-flex align-items-center"
+                            <a class="btn btn-info px-4 py-2 shadow-sm text-white d-flex align-items-center mb-2"
                                style="background-color: #419BB2; border-radius: 8px; font-size: 16px;"
                                href="{{ url('printInvoicesReportdetails/' . ($printPay[1] ?? '-') . '/' . ($printPay[0] ?? '-') . '/' . $startat . '/' . $endat . '/' . $printCustomerId) }}">
                                 <i class="fas fa-print ml-2" style="font-size: 18px;"></i>
@@ -316,6 +316,21 @@
             $('.select2').select2({
                 width: '100%'
             });
+
+            // تهيئة جدول الفواتير مع الحفاظ على الترقيم بواسطة لارافيل
+            if ($('#salesReportTable').length) {
+                $('#salesReportTable').DataTable({
+                    paging: false,
+                    info: false,
+                    searching: true,
+                    responsive: true,
+                    order: [],
+                    language: {
+                        searchPlaceholder: 'بحث في الصفحة الحالية...',
+                        sSearch: '',
+                    }
+                });
+            }
 
             // إخفاء التنبيهات تلقائياً
             setTimeout(function() {

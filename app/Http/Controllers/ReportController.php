@@ -4073,13 +4073,13 @@ public function search_stockquantity(Request $request)
     /**
      * تصدير فواتير المبيعات إلى Excel (GET)
      */
-    public function printInvoicesReport_export($branch, $pay, $startat, $end_at)
+    public function printInvoicesReport_export($branch, $pay, $startat, $end_at, $customer_id = '-')
     {
         app()->setLocale(LaravelLocalization::getCurrentLocale());
 
         return Excel::download(
-            new Export_invoices($branch, $pay, $startat, $end_at),
-            'INVOICES_FROM_' . $startat . '_TO' . $end_at . '.xlsx'
+            new Export_invoices($branch, $pay, $startat, $end_at, $customer_id),
+            'INVOICES_FROM_' . $startat . '_TO_' . $end_at . '.xlsx'
         );
     }
 
@@ -4180,8 +4180,13 @@ public function search_stockquantity(Request $request)
     /**
      * عرض الصفحة الرئيسية لتقرير المبيعات
      */
-    public function salesReport()
+    public function salesReport(Request $request)
     {
+        // إذا كان هناك فلاتر مرسلة عبر GET (مثل الانتقال بين الصفحات بالـ Pagination)
+        if ($request->has('page') || $request->filled('start_at')) {
+            return $this->salesReportsearch($request);
+        }
+
         app()->setLocale(LaravelLocalization::getCurrentLocale());
         return view('reports.sales_report');
     }
@@ -4253,33 +4258,79 @@ public function Stocktaking(Request $request, $id)
     }
 
     /**
-     * البحث المتقدم في تقرير المبيعات وعرضه بالـ View الأساسي
+     * البحث المتقدم في تقرير المبيعات وعرضه بالـ View الأساسي مع دعم Pagination وحساب الإجماليات عبر SQL
      */
     public function salesReportsearch(Request $request)
     {
         app()->setLocale(LaravelLocalization::getCurrentLocale());
 
-        $query = invoices::whereDate('created_at', '>=', $request->start_at)
-            ->whereDate('created_at', '<=', $request->end_at)
-            ->where('save', 1);
+        $start_at = $request->start_at;
+        $end_at = $request->end_at;
+        $customer_id = $request->UserId ?? $request->customer_id ?? '-';
+        $pay = $request->pay ?? '-';
+        $branch = $request->branch ?? '-';
 
-        if ($request->UserId !== '-') {
-            $query->where('customer_id', $request->UserId);
+        $query = invoices::where('save', 1);
+
+        if ($start_at) {
+            $query->whereDate('created_at', '>=', $start_at);
         }
-        if ($request->pay !== '-') {
-            $query->where('Pay', $request->pay);
-        }
-        if ($request->branch !== '-') {
-            $query->where('branchs_id', $request->branch);
+        if ($end_at) {
+            $query->whereDate('created_at', '<=', $end_at);
         }
 
-        $Invoices = $query->get();
+        if ($customer_id !== '-') {
+            $query->where('customer_id', $customer_id);
+        }
+        if ($pay !== '-') {
+            $query->where('Pay', $pay);
+        }
+        if ($branch !== '-') {
+            $query->where('branchs_id', $branch);
+        }
 
-        return view('reports.sales_report', compact('Invoices'))
-            ->with('pay', [$request->pay, $request->branch])
-            ->with('customer_id', $request->UserId)
-            ->with('startat', $request->start_at)
-            ->with('endat', $request->end_at);
+        // 1. حساب الإجماليات والمجاميع عبر SQL مباشرة بدون تحميل السجلات في الذاكرة
+        $totals = (clone $query)->selectRaw("
+            COALESCE(SUM(cashamount), 0) as total_cash,
+            COALESCE(SUM(bankamount), 0) as total_network,
+            COALESCE(SUM(Bank_transfer), 0) as total_bank_transfer,
+            COALESCE(SUM(creaditamount), 0) as total_credit,
+            COALESCE(SUM(discount), 0) as total_discount,
+            COALESCE(SUM(cashamount + bankamount + Bank_transfer + creaditamount), 0) as grand_total,
+            COUNT(id) as total_invoices_count
+        ")->first();
+
+        // 2. جلب البيانات مقسمة لصفحات (50 سجل لكل صفحة) مع Eager Loading واختيار الأعمدة المحددة
+        $Invoices = $query->select([
+                'id',
+                'customer_id',
+                'user_id',
+                'branchs_id',
+                'Pay',
+                'cashamount',
+                'bankamount',
+                'Bank_transfer',
+                'creaditamount',
+                'discount',
+                'created_at'
+            ])
+            ->with([
+                'user:id,name',
+                'customer:id,name',
+                'branch:id,name'
+            ])
+            ->latest('id')
+            ->paginate(50)
+            ->withQueryString();
+
+        return view('reports.sales_report', compact('Invoices', 'totals'))
+            ->with('pay', [$pay, $branch])
+            ->with('customer_id', $customer_id)
+            ->with('UserId', $customer_id)
+            ->with('startat', $start_at)
+            ->with('endat', $end_at)
+            ->with('start_at', $start_at)
+            ->with('end_at', $end_at);
     }
 
     /**

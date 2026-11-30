@@ -24,39 +24,104 @@ class SupprocessesController extends Controller
 {
 
 
+    /**
+     * رفع ومعالجة ملف الإكسيل لتعديل كميات المخزون
+     */
     public function importStockAjax(Request $request)
     {
+        $request->validate([
+            'excel_file' => 'required|file|mimes:xlsx,xls,csv',
+            'branch_id'  => 'required',
+        ]);
+
         try {
-            $rows = Excel::toCollection(new StockUpdateImport, $request->file('excel_file'))->first();
             $selectedBranchId = $request->input('branch_id');
-            $allProdctsD = [];
+            $data = Excel::toArray([], $request->file('excel_file'));
 
-            foreach ($rows as $row) {
-                // البحث عن المنتج في الفرع المحدد
-                $product = products::where('Product_Code', $row['product_code'])
-                    ->where('branchs_id', $selectedBranchId)
-                    ->first();
+            if (empty($data) || empty($data[0])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => app()->getLocale() == 'ar' ? 'ملف الإكسيل المرفوع فارغ' : 'Uploaded Excel file is empty'
+                ], 422);
+            }
 
-                if ($product) {
-                    $allProdctsD[] = [
-                        'product_id' => $product->id,
-                        'Product_Code' => $product->Product_Code,
-                        'product_name' => $product->product_name,
-                        'available_quantity' => $product->numberofpice, // الكمية الحالية في البرنامج
-                        'inventory_quantity' => $row['quantity'] ?? 0,   // الكمية التي تم جردها في الإكسيل
-                    ];
+            $rows = $data[0];
+
+            // استبعاد صف العناوين الأول إذا كان يحتوي على نصوص هيدر
+            if (!empty($rows)) {
+                $firstCell = mb_strtolower(trim((string)($rows[0][0] ?? '')));
+                if (str_contains($firstCell, 'رقم') || str_contains($firstCell, 'code') || str_contains($firstCell, 'product') || str_contains($firstCell, 'المنتج')) {
+                    array_shift($rows);
                 }
             }
 
-            return response()->json(['success' => true, 'data' => $allProdctsD]);
+            $matchedProducts = [];
+            $notFoundCodes = [];
+            $processedCodes = [];
+
+            foreach ($rows as $row) {
+                // قراءة عمودي رقم المنتج والكمية فقط
+                $rawCode = $row[0] ?? null;
+                $rawQty  = $row[1] ?? null;
+
+                // تجاهل الصفوف الفارغة تماماً
+                if ($rawCode === null || trim((string)$rawCode) === '') {
+                    continue;
+                }
+
+                // تنظيف المسافات من رقم المنتج
+                $productCode = trim((string)$rawCode);
+                $quantity    = is_numeric($rawQty) ? (float)$rawQty : 0;
+
+                // منع التكرار لنفس الكود داخل الملف الواحد
+                if (in_array($productCode, $processedCodes)) {
+                    continue;
+                }
+                $processedCodes[] = $productCode;
+
+                // البحث عن المنتج في الفرع/المستودع المحدد بالرقم أو الكود
+                $product = products::where('branchs_id', $selectedBranchId)
+                    ->where(function ($query) use ($productCode) {
+                        $query->where('Product_Code', $productCode)
+                              ->orWhere('id', $productCode);
+                    })
+                    ->first();
+
+                if ($product) {
+                    $matchedProducts[] = [
+                        'product_id'         => $product->id,
+                        'Product_Code'       => $product->Product_Code,
+                        'product_name'       => $product->product_name,
+                        'available_quantity' => (float)$product->numberofpice, // الكمية الحالية في المستودع
+                        'inventory_quantity' => $quantity,                     // الكمية من ملف الإكسيل
+                        'adjusted_quantity'  => $quantity,                     // الكمية المعدلة
+                    ];
+                } else {
+                    $notFoundCodes[] = $productCode;
+                }
+            }
+
+            return response()->json([
+                'success'       => true,
+                'data'          => $matchedProducts,
+                'not_found'     => array_values(array_unique($notFoundCodes)),
+                'total_rows'    => count($matchedProducts) + count($notFoundCodes),
+                'matched_count' => count($matchedProducts),
+            ]);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage()
+            ], 500);
         }
     }
 
+    /**
+     * تحميل نموذج الإكسيل لتعديل المخزون (عمودين فقط مع تنسيق RTL)
+     */
     public function downloadTemplate()
     {
-        return Excel::download(new StockUpdateTempleteExport, 'purchase_template.xlsx');
+        return Excel::download(new StockUpdateTempleteExport, 'stock_adjustment_template.xlsx');
     }
 
 

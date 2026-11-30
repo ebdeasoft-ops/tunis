@@ -84,6 +84,11 @@ return [
         'الربع الأول (Q1)', 'الربع الثاني (Q2)', 'الربع الثالث (Q3)', 'الربع الرابع (Q4)'
     ],
     'upload_stock'=>"رفع المخزون الافتتاحي",
+    'download_template' => 'تحميل القالب',
+    'upload_excel'      => 'رفع ملف إكسيل',
+    'already_added'     => 'هذا المنتج مضاف بالفعل في الجدول',
+    'stock_adjustment_note' => 'تعديل كمية المخزون',
+    'note_placeholder'      => 'ملاحظة',
     'Statement_of_Changes_in_Equity_Report'=>'التغير في حقوق الملكية',
     'general_budget'=>"الميزانية العامة",
     'cashFlowStatement'=>'قائمة التدفقات النقدية',

@@ -146,16 +146,16 @@
             </div>
 
             <!-- أزرار الإكسل -->
-            <div class="col-md-6 text-md-right mt-3 mt-md-0 gap-5">
-                <div class="d-flex justify-content-md-end">
-                    <a href="{{ route('stock.download_template') }}" class="btn btn-outline-success shadow-sm">
-                        <i class="fas fa-file-excel"></i> {{ __('home.download_template') }}
+            <div class="col-md-6 text-md-right mt-3 mt-md-0">
+                <div class="d-flex justify-content-md-end align-items-center flex-wrap" style="gap: 10px;">
+                    <a href="{{ route('stock.download_adjustment_template') }}" class="btn btn-outline-success shadow-sm d-flex align-items-center">
+                        <i class="fas fa-file-excel ml-1 mr-1"></i> {{ __('home.download_template') }}
                     </a>
 
                     <div class="upload-btn-wrapper">
-                        <input type="file" id="excel_file" style="display:none;" accept=".xlsx, .xls">
-                        <button type="button" class="btn btn-primary shadow-sm" onclick="document.getElementById('excel_file').click();">
-                            <i class="fas fa-upload"></i> {{ __('home.upload_excel') }}
+                        <input type="file" id="excel_file" style="display:none;" accept=".xlsx, .xls, .csv">
+                        <button type="button" class="btn btn-primary shadow-sm d-flex align-items-center" onclick="document.getElementById('excel_file').click();">
+                            <i class="fas fa-upload ml-1 mr-1"></i> {{ __('home.upload_excel') }}
                         </button>
                     </div>
                 </div>
@@ -389,58 +389,89 @@ $('#excel_file').on('change', function(e) {
     let selectedBranch = $('#branchs_id').val();
     let file = this.files[0];
 
+    if (!file) return;
+
     if (!selectedBranch) {
-        Swal.fire('تنبيه', 'يرجى اختيار الفرع أولاً', 'warning');
+        Swal.fire('تنبيه', 'يرجى اختيار الفرع أو المستودع أولاً', 'warning');
         $(this).val('');
         return;
     }
 
-    // قراءة الملف للتحقق من عدد الصفوف قبل الإرسال
-    let reader = new FileReader();
-    reader.onload = function(e) {
-        let data = new Uint8Array(e.target.result);
-        let workbook = XLSX.read(data, {type: 'array'});
-        let jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+    let formData = new FormData();
+    formData.append('excel_file', file);
+    formData.append('branch_id', selectedBranch);
+    formData.append('_token', '{{ csrf_token() }}');
 
-        // التحقق: هل يتجاوز 100 صف؟
-        if (jsonData.length > 100) {
-            Swal.fire('خطأ', 'عذراً، الملف يحتوي على ' + jsonData.length + ' صف. الحد الأقصى هو 100 صف فقط.', 'error');
-            $('#excel_file').val('');
-            return;
+    Swal.fire({
+        title: 'جاري معالجة الملف...',
+        text: 'يرجى الانتظار جاري فحص المنتجات في المستودع',
+        allowOutsideClick: false,
+        didOpen: () => {
+            Swal.showLoading();
         }
+    });
 
-        // إذا كان صحيحاً، نبدأ عملية الرفع عبر AJAX
-        let formData = new FormData();
-        formData.append('excel_file', file);
-        formData.append('branch_id', selectedBranch);
-        formData.append('_token', '{{ csrf_token() }}');
+    $.ajax({
+        url: "{{ route('stock.import_ajax') }}",
+        method: "POST",
+        data: formData,
+        contentType: false,
+        processData: false,
+        success: function(response) {
+            $('#excel_file').val(''); // تفريغ حقل الملف للسماح بإعادة الرفع
 
-        $.ajax({
-            url: "{{ route('stock.import_ajax') }}",
-            method: "POST",
-            data: formData,
-            contentType: false,
-            processData: false,
-            beforeSend: function() {
-                Swal.showLoading();
-            },
-            success: function(response) {
-                if (response.success) {
+            if (response.success) {
+                if (response.data && response.data.length > 0) {
                     renderExcelProducts(response.data);
-                    Swal.fire('تم!', 'تم رفع المنتجات وتحديث الجدول بنجاح', 'success');
+
+                    if (response.not_found && response.not_found.length > 0) {
+                        let notFoundHtml = response.not_found.map(code => `<span class="badge badge-danger p-2 m-1">${code}</span>`).join(' ');
+                        Swal.fire({
+                            icon: 'warning',
+                            title: 'تم الاستيراد مع تنبيه',
+                            html: `
+                                <p class="text-success font-weight-bold">تم إنزال ${response.data.length} منتج بنجاح في جدول التعديل.</p>
+                                <hr>
+                                <p class="text-danger font-weight-bold mb-2">الأرقام التالية غير مسجلة في هذا المستودع/الفرع:</p>
+                                <div style="max-height: 140px; overflow-y: auto;" class="text-center">${notFoundHtml}</div>
+                            `,
+                            confirmButtonText: 'حسناً'
+                        });
+                    } else {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'تم بنجاح!',
+                            text: `تم استيراد ${response.data.length} منتج بنجاح`,
+                            timer: 2000,
+                            showConfirmButton: false
+                        });
+                    }
                 } else {
-                    Swal.fire('خطأ!', response.message || 'حدث خطأ ما', 'error');
+                    let notFoundHtml = (response.not_found || []).map(code => `<span class="badge badge-danger p-2 m-1">${code}</span>`).join(' ');
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'لم يتم العثور على المنتجات!',
+                        html: `
+                            <p class="text-danger font-weight-bold">جميع الأرقام الموجودة في الملف غير مسجلة في الفرع/المستودع المختار:</p>
+                            <div style="max-height: 140px; overflow-y: auto;" class="text-center mt-2">${notFoundHtml}</div>
+                        `,
+                        confirmButtonText: 'حسناً'
+                    });
                 }
-            },
-            error: function() {
-                Swal.fire('خطأ!', 'حدثت مشكلة أثناء معالجة ملف الإكسيل', 'error');
+            } else {
+                Swal.fire('خطأ!', response.message || 'حدث خطأ أثناء معالجة الملف', 'error');
             }
-        });
-    };
-    reader.readAsArrayBuffer(file);
+        },
+        error: function(xhr) {
+            $('#excel_file').val('');
+            let errMsg = 'حدثت مشكلة أثناء رفع ملف الإكسيل';
+            if (xhr.responseJSON && xhr.responseJSON.message) {
+                errMsg = xhr.responseJSON.message;
+            }
+            Swal.fire('خطأ!', errMsg, 'error');
+        }
+    });
 });
-
-
 
 function renderExcelProducts(productsList) {
     let table = document.getElementById('adjustment-table-body');
@@ -448,16 +479,12 @@ function renderExcelProducts(productsList) {
     productsList.forEach((product) => {
         if ($("#row_" + product['product_id']).length > 0) return;
 
-        let available = parseFloat(product['available_quantity']);
-        let inventory = parseFloat(product['inventory_quantity']);
+        let available = parseFloat(product['available_quantity']) || 0;
+        let adjustedQty = parseFloat(product['adjusted_quantity'] !== undefined ? product['adjusted_quantity'] : product['inventory_quantity']) || 0;
 
-        // تحديد النوع بناءً على المقارنة
-        // إذا كان الجرد أكبر من المخزن = زيادة
-        // إذا كان الجرد أقل من المخزن = نقصان
-        let type = (inventory >= available) ? 'inc' : 'dec';
-
-        // حساب الفرق للكمية التي سيتم إدخالها في حقل الكمية (القيمة المطلقة للفرق)
-        let diffAmount = Math.abs(inventory - available);
+        // تحديد نوع التعديل: إذا كانت الكمية سالبة تكون نقصان، وإلا زيادة
+        let type = (adjustedQty < 0) ? 'dec' : 'inc';
+        let absAmount = Math.abs(adjustedQty);
 
         let newRow = `
             <tr id="row_${product['product_id']}">
@@ -476,12 +503,12 @@ function renderExcelProducts(productsList) {
                     <input type="text" class="form-control text-center" value="${available}" readonly>
                 </td>
                 <td>
-                    <input type="text" class="form-control amount-input" value="${diffAmount}" required min="0">
-                    <input type="hidden" name="productincrease[]" class="inc-val" value="${type === 'inc' ? diffAmount : 0}">
-                    <input type="hidden" name="productdecrease[]" class="dec-val" value="${type === 'dec' ? diffAmount : 0}">
+                    <input type="number" step="any" class="form-control amount-input text-center" value="${absAmount}" required min="0">
+                    <input type="hidden" name="productincrease[]" class="inc-val" value="${type === 'inc' ? absAmount : 0}">
+                    <input type="hidden" name="productdecrease[]" class="dec-val" value="${type === 'dec' ? absAmount : 0}">
                 </td>
                 <td>
-                    <input type="text" name="note[]" value="تعديل  جرد  update stock" class="form-control" placeholder="ملاحظة">
+                    <input type="text" name="note[]" value="{{ __('home.stock_adjustment_note') ?? 'تعديل كمية المخزون' }}" class="form-control" placeholder="${translations.notePlaceholder}">
                 </td>
                 <td>
                     <button type="button" class="btn btn-danger btn-sm" onclick="$(this).closest('tr').remove()">

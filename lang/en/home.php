@@ -90,7 +90,7 @@ return [
     'note_placeholder'      => 'Note',
     'delete'                => 'Delete',
     'download_template' => 'Download Template',
-    'upload_excel'      => 'Upload Excel File',
+    'upload_excel'      => 'Upload Excel',
     'already_added'     => 'This product is already added to the table',
     'delivery_return' => 'Delivery Return',
     'productNo'                     => 'Product No',

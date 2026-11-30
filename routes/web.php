@@ -123,9 +123,9 @@ Route::middleware(['auth'])->group(function () {
 
     Route::group(['prefix' => 'stock', 'as' => 'stock.'], function () {
 
-        // مسار تحميل نموذج الإكسيل (Template)
-        Route::get('/download-template', [SupprocessesController::class, 'downloadTemplate'])
-            ->name('download_template');
+        // مسار تحميل نموذج تعديل المخزون (Template)
+        Route::get('/download-adjustment-template', [SupprocessesController::class, 'downloadTemplate'])
+            ->name('download_adjustment_template');
 
         // مسار رفع ومعالجة ملف الإكسيل عبر AJAX
         Route::post('/import-ajax', [SupprocessesController::class, 'importStockAjax'])
@@ -722,7 +722,9 @@ Route::middleware([
         Route::get('/expenses_reason', 'expenses_reason');
         Route::post('/expenses_reason', 'create_expenses_reason');
         Route::get('/stockAdjastment', 'stockAdjastment');
+        Route::get('/stockAdjustment', 'stockAdjastment');
         Route::post('/stockAdjastment', 'stock_update');
+        Route::post('/stockAdjustment', 'stock_update');
         Route::get('/product_movement', 'product_movement');
         Route::get('/product_damage', 'product_damage');
         Route::post('/product_damage_add', 'product_damage_add');

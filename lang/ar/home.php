@@ -95,6 +95,7 @@ return [
     'invoice_number'=>'رقم الفاتورة',
     'type' => 'النوع',
     'adjustment_type'   => 'نوع التعديل',
+    'global_adjustment_type' => 'نوع التعديل (تعميم على الجدول)',
     'adjusted_quantity' => 'الكمية المعدلة',
     'delete'            => 'حذف',
     'public' => 'عام',

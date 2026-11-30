@@ -128,7 +128,7 @@
         <div class="row align-items-end">
 
             <!-- اختيار الفرع -->
-            <div class="col-md-3">
+            <div class="col-lg-3 col-md-6 mb-2">
                 <label class="form-label font-weight-bold">{{ __('users.branch') }}</label>
                 <select class="form-control select2" name="branchs_id" id="branchs_id">
                     <option value="{{ Auth()->user()->branch->id }}">{{ Auth()->user()->branch->name }}</option>
@@ -138,23 +138,32 @@
                 </select>
             </div>
 
+            <!-- نوع التعديل العام (تعميم على الجدول) -->
+            <div class="col-lg-3 col-md-6 mb-2">
+                <label class="form-label font-weight-bold">{{ __('home.global_adjustment_type') }}</label>
+                <select class="form-control" id="global_adjustment_type" style="height: 40px; font-weight: bold; border-color: #419BB2;">
+                    <option value="inc" selected>{{ __('home.increasequantity') }} (+)</option>
+                    <option value="dec">{{ __('home.decreasequentity') }} (-)</option>
+                </select>
+            </div>
+
             <!-- زر اختيار المنتج -->
-            <div class="col-md-3">
-                <button type="button" class="btn btn-warning w-100 shadow-sm" data-toggle="modal" data-target="#SearchProduct">
-                    <i class="las la-search"></i> {{ __('home.chooose product') }}
+            <div class="col-lg-2 col-md-4 mb-2">
+                <button type="button" class="btn btn-warning w-100 shadow-sm d-flex align-items-center justify-content-center" style="height: 40px;" data-toggle="modal" data-target="#SearchProduct">
+                    <i class="las la-search ml-1 mr-1"></i> {{ __('home.chooose product') }}
                 </button>
             </div>
 
             <!-- أزرار الإكسل -->
-            <div class="col-md-6 text-md-right mt-3 mt-md-0">
+            <div class="col-lg-4 col-md-8 text-md-right mb-2">
                 <div class="d-flex justify-content-md-end align-items-center flex-wrap" style="gap: 10px;">
-                    <a href="{{ route('stock.download_adjustment_template') }}" class="btn btn-outline-success shadow-sm d-flex align-items-center">
+                    <a href="{{ route('stock.download_adjustment_template') }}" class="btn btn-outline-success shadow-sm d-flex align-items-center" style="height: 40px;">
                         <i class="fas fa-file-excel ml-1 mr-1"></i> {{ __('home.download_template') }}
                     </a>
 
                     <div class="upload-btn-wrapper">
                         <input type="file" id="excel_file" style="display:none;" accept=".xlsx, .xls, .csv">
-                        <button type="button" class="btn btn-primary shadow-sm d-flex align-items-center" onclick="document.getElementById('excel_file').click();">
+                        <button type="button" class="btn btn-primary shadow-sm d-flex align-items-center" style="height: 40px;" onclick="document.getElementById('excel_file').click();">
                             <i class="fas fa-upload ml-1 mr-1"></i> {{ __('home.upload_excel') }}
                         </button>
                     </div>
@@ -174,6 +183,7 @@
                         <div class="card pt-4">
                             <div class="card-body pt-3">
                                 <input type="hidden" id="token_search" value="{{ csrf_token() }}">
+                                <input type="hidden" name="branchs_id" id="hidden_form_branch_id" value="{{ Auth()->user()->branch->id }}">
 
                                 <div class="table-responsive mg-t-20">
                                     <table class="table table-bordered table-hover text-center">
@@ -475,6 +485,7 @@ $('#excel_file').on('change', function(e) {
 
 function renderExcelProducts(productsList) {
     let table = document.getElementById('adjustment-table-body');
+    let currentGlobalType = $('#global_adjustment_type').val() || 'inc';
 
     productsList.forEach((product) => {
         if ($("#row_" + product['product_id']).length > 0) return;
@@ -482,8 +493,8 @@ function renderExcelProducts(productsList) {
         let available = parseFloat(product['available_quantity']) || 0;
         let adjustedQty = parseFloat(product['adjusted_quantity'] !== undefined ? product['adjusted_quantity'] : product['inventory_quantity']) || 0;
 
-        // تحديد نوع التعديل: إذا كانت الكمية سالبة تكون نقصان، وإلا زيادة
-        let type = (adjustedQty < 0) ? 'dec' : 'inc';
+        // تحديد نوع التعديل: إذا كانت الكمية سالبة تكون نقصان، وإلا تأخذ نوع التعديل العام المختار في القائمة العلوية
+        let type = (adjustedQty < 0) ? 'dec' : currentGlobalType;
         let absAmount = Math.abs(adjustedQty);
 
         let newRow = `
@@ -519,12 +530,13 @@ function renderExcelProducts(productsList) {
         `;
 
         table.insertAdjacentHTML("beforeend", newRow);
+        updateHiddenValues($('#row_' + product['product_id']));
     });
 }
-// دالة مساعدة لتحديث القيم المخفية (زيادة أو نقصان)
+// دالة مساعدة لتحديث القيم المخفية (زيادة أو نقصان) لضمان دقة الحفظ
 function updateHiddenValues(row) {
     let type = row.find('.row-type-selector').val();
-    let amount = row.find('.amount-input').val();
+    let amount = parseFloat(row.find('.amount-input').val()) || 0;
 
     if (type === 'inc') {
         row.find('.inc-val').val(amount);
@@ -535,9 +547,25 @@ function updateHiddenValues(row) {
     }
 }
 
-// تفعيل التحديث عند تغيير النوع أو الكمية يدوياً
-$(document).on('change', '.row-type-selector, .amount-input', function() {
+// تفعيل التحديث عند تغيير النوع أو الكمية في أي صف يدوياً
+$(document).on('change keyup input', '.row-type-selector, .amount-input', function() {
     updateHiddenValues($(this).closest('tr'));
+});
+
+// تعميم نوع التعديل على جميع الصفوف الحالية عند تغيير القائمة العلوية
+$('#global_adjustment_type').on('change', function() {
+    let selectedType = $(this).val();
+
+    $('#adjustment-table-body tr').each(function() {
+        let row = $(this);
+        row.find('.row-type-selector').val(selectedType);
+        updateHiddenValues(row);
+    });
+});
+
+// مزامنة الفرع مع الحقل المخفي في نموذج الحفظ
+$('#branchs_id').on('change', function() {
+    $('#hidden_form_branch_id').val($(this).val());
 });
 
 
@@ -678,24 +706,21 @@ $(document).on('change', '.row-type-selector, .amount-input', function() {
 
 
 
-    // لاحظ هنا زودنا عدد المتغيرات عشان تطابق الـ 11 اللي مبعوثين من الـ PHP بالظبط
-       function chooseProduct(code, name, price, sale_price, productcode, availablequantity, productcode2) {
-
-
-
-
+    // اختيار المنتج من المودال
+    function chooseProduct(code, name, price, sale_price, productcode, availablequantity, productcode2) {
         // 1. إغلاق المودال
         $('#SearchProduct').modal('hide');
 
-        // 2. منع التكرار باستخدام الـ id (المتغير الأول)
+        // 2. منع التكرار باستخدام الـ id
         if ($("#row_" + code).length > 0) {
-            alert("هذا المنتج مضاف بالفعل في الجدول");
+            Swal.fire('تنبيه', translations.alreadyAdded, 'warning');
             return;
         }
 
-        // 3. بناء السطر بالبيانات الصحيحة
-        // رقم المنتج = product_code (المتغير رقم 9)
-        // الكمية الحالية = numberofpice (المتغير رقم 8)
+        // 3. أخذ نوع التعديل الحالي من القائمة العلوية
+        let currentGlobalType = $('#global_adjustment_type').val() || 'inc';
+
+        // 4. بناء السطر بالبيانات الصحيحة
         var newRow = `
             <tr id="row_${code}">
                 <td>
@@ -705,15 +730,15 @@ $(document).on('change', '.row-type-selector, .amount-input', function() {
                 <td>${name}</td>
                 <td>
                   <select class="form-control row-type-selector" style="width: 110px;">
-                    <option value="inc">${translations.increase}</option>
-                    <option value="dec">${translations.decrease}</option>
+                    <option value="inc" ${currentGlobalType === 'inc' ? 'selected' : ''}>${translations.increase}</option>
+                    <option value="dec" ${currentGlobalType === 'dec' ? 'selected' : ''}>${translations.decrease}</option>
                 </select>
                 </td>
                 <td>
                     <input type="text" class="form-control text-center" value="${availablequantity}" readonly>
                 </td>
                 <td>
-                    <input type="number" class="form-control amount-input" placeholder="${translations.quantityPlaceholder}" required min="1">
+                    <input type="number" step="any" class="form-control amount-input text-center" placeholder="${translations.quantityPlaceholder}" required min="0">
 
                     <input type="hidden" name="productincrease[]" class="inc-val" value="0">
                     <input type="hidden" name="productdecrease[]" class="dec-val" value="0">
@@ -730,22 +755,8 @@ $(document).on('change', '.row-type-selector, .amount-input', function() {
         `;
 
         $('#adjustment-table-body').append(newRow);
+        updateHiddenValues($('#row_' + code));
     }
-
-    // السكريبت اللي بيوزع الأرقام للكنترولر (مهم جداً يفضل موجود)
-    $(document).on('change keyup', '.row-type-selector, .amount-input', function() {
-        let row = $(this).closest('tr');
-        let type = row.find('.row-type-selector').val();
-        let amount = row.find('.amount-input').val() || 0;
-
-        if (type === 'inc') {
-            row.find('.inc-val').val(amount);
-            row.find('.dec-val').val(0);
-        } else {
-            row.find('.inc-val').val(0);
-            row.find('.dec-val').val(amount);
-        }
-    });
 </script>
 
 

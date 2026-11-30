@@ -96,6 +96,7 @@ return [
     'productNo'                     => 'Product No',
     'product'                       => 'Product',
     'adjustment_type'   => 'Adjustment Type',
+    'global_adjustment_type' => 'Default Adjustment Type',
     'adjusted_quantity' => 'Adjusted Quantity',
     'branch'                        => 'Branch',
     'productlocation'               => 'Product Location',

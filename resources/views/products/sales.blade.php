@@ -483,14 +483,17 @@ td .d-flex {
 
                             <div class="col-lg-2 mg-t-20 mg-lg-t-0">
                                 <p class="mg-b-10"> {{__('home.paymentmethod')}}</p>
+                                @php
+                                    $paymentAccounts = App\Models\financial_accounts::where('branchs_id', Auth()->user()->branchs_id)
+                                        ->whereIn('parent_account_number', [5, 4])
+                                        ->orderByRaw('CASE WHEN parent_account_number = 5 THEN 0 ELSE 1 END')
+                                        ->orderBy('id', 'asc')
+                                        ->get();
+                                @endphp
                                 <select class="form-control select2" name="paymentmethod" id="paymentmethod" required>
-                                    @foreach (App\Models\financial_accounts::where('parent_account_number',
-                                    4)->where('branchs_id',
-                                    Auth()->user()->branchs_id)->orwhere('parent_account_number',
-                                    5)->where('parent_account_number', '!=', NULL)->where('branchs_id',
-                                    Auth()->user()->branchs_id)->get() as $section)
-                                    <option value="{{ $section->id }}">
-                                        {{ app()->getLocale() == 'en' ? $section->name_en : $section->name }}
+                                    @foreach ($paymentAccounts as $section)
+                                    <option value="{{ $section->id }}" data-parent="{{ $section->parent_account_number }}">
+                                        {{ app()->getLocale() == 'en' ? ($section->name_en ?: $section->name) : $section->name }}
                                         ({{ $section->account_number }})</option>
                                     @endforeach
                                     <option value="Credit"> {{ __('report.credit') }} </option>
@@ -1586,8 +1589,9 @@ $('select[name="paymentmethod"]').on('change', function() {
     // 1. إظهار جميع الخيارات أولاً
     $paymentType.find('option').show().prop('disabled', false);
 
-    // التحقق مما إذا كان النص يحتوي على بنك أو bank (بأي حالة أحرف)
-    var isBank = /بنك|bank/i.test(selectedText);
+    // التحقق مما إذا كان الحساب تابعاً للبنوك (parent_account_number = 4) أو يحتوي اسمه على بنك أو bank
+    var selectedParent = $(this).find(':selected').data('parent');
+    var isBank = (selectedParent == 4) || /بنك|bank/i.test(selectedText);
 
     if (isBank) {
         // إذا اخترت البنك: نعطل الخيارات الأخرى، ونترك الشبكة والتحويل، ونُفعل الحقل ليصبح قابلاً للتعديل
@@ -2507,9 +2511,12 @@ $("#reciptprinter").click(function(e) {
     });
 });
 $(document).ready(function() {
-    $('#payment_type').prop('disabled', true);
+    if ($('#paymentmethod option:selected').data('parent') == 4) {
+        $('#paymentmethod').trigger('change');
+    } else {
+        $('#payment_type').prop('disabled', true);
+    }
     document.getElementById('printdiv').hidden = true
-
 })
 $(document).on('click', '#saveInvoice', function() {
     $('#invoice_action').val('save');

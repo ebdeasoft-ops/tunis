@@ -472,9 +472,16 @@ td .d-flex {
                             
                                      <div class="col-lg-2 mg-t-20 mg-lg-t-0" >
                                 <p class="mg-b-10"> {{__('home.paymentmethod')}}</p>
+                                @php
+                                    $paymentAccounts = App\Models\financial_accounts::where('branchs_id', Auth()->user()->branchs_id)
+                                        ->whereIn('parent_account_number', [5, 4])
+                                        ->orderByRaw('CASE WHEN parent_account_number = 5 THEN 0 ELSE 1 END')
+                                        ->orderBy('id', 'asc')
+                                        ->get();
+                                @endphp
                                 <select class="form-control select2" name="paymentmethod" id="paymentmethod" required>
-                                    @foreach (App\Models\financial_accounts::where('parent_account_number',4)->where('branchs_id',Auth()->user()->branchs_id)->orwhere('parent_account_number',5)->where('parent_account_number','!=',NULL)->where('branchs_id',Auth()->user()->branchs_id)->get() as $section)
-                                    <option value="{{ $section->id }}"> {{ $section->name }} ({{ $section->account_number }})</option>
+                                    @foreach ($paymentAccounts as $section)
+                                    <option value="{{ $section->id }}" data-parent="{{ $section->parent_account_number }}"> {{ $section->name }} ({{ $section->account_number }})</option>
                                     @endforeach
                                     
                                   <option value="Partition"> {{ __('home.Partition of the amount') }} </option>

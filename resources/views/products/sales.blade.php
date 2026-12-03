@@ -332,7 +332,9 @@ td .d-flex {
     $avtSaleRate = App\Models\Avt::find(1);
     $avtSaleRate = $avtSaleRate->AVT;
     $system_settings = App\Models\system_setting::find(1);
-    $discound_allow = $system_settings->discount_on_invoice;
+    $employeeDiscountLimits = app(App\Services\EmployeeDiscountPolicy::class)
+        ->limits(Auth()->user(), (int) Auth()->user()->branchs_id);
+    $discound_allow = $employeeDiscountLimits['max_discount_percent'];
 
                                                                                     ?>
 
@@ -341,6 +343,11 @@ td .d-flex {
                     {{ csrf_field() }}
 
                     <input type="hidden" name="action" id="invoice_action">
+                    <input type="hidden" name="manager_approval_email" value="">
+                    <input type="hidden" name="manager_approval_password" value="">
+                    <input type="hidden" id="employee_discount_limit" value="{{ $employeeDiscountLimits['max_discount_percent'] }}">
+                    <input type="hidden" id="employee_discount_approval_threshold" value="{{ $employeeDiscountLimits['manager_approval_threshold'] ?? '' }}">
+                    <input type="hidden" id="employee_discount_vat_rate" value="{{ $avtSaleRate > 1 ? $avtSaleRate / 100 : $avtSaleRate }}">
 
 
                     <div style="border-radius: 10px" class="card p-3 my-3">
@@ -1395,6 +1402,7 @@ td .d-flex {
 
 @endsection
 @section('js')
+@include('products.partials.employee_discount_guard')
 
 <!-- 1. استدعاء مكتبة jQuery (ضرورية جداً قبل أي ملف آخر) -->
 <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
@@ -1488,7 +1496,7 @@ $("#getinvoiceupdate").click(function(e) {
                                             <td><input type="text" name="products[${index}][price]" class="form-control product-price" value="${unitPrice.toFixed(2)}" onchange="calculateTotals()"></td>
                                             <td><input type="text" name="products[${index}][quentity]" class="form-control product-quentity" value="${quantity}" oninput="calculateTotals()"></td>
                                             <td><input type="text" name="products[${index}][totalprice_withodtax]" class="form-control product-totalprice_withodtax" value="${(unitPrice * quantity).toFixed(2)}" readonly></td>
-                                            <td><input type="text" name="products[${index}][discound]" class="form-control product-discound" value="${discount}" onchange="calculateTotals()"></td>
+                                            <td><input type="text" name="products[${index}][discound]" class="form-control product-discound" value="${discount}" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange="calculateTotals()"></td>
                                             <td><select class="form-control tax-select" oninput='calculateTotals()' name="products[${index}][tax_rate]">
                             <option value="0.15">15%</option>
                                 <option value="0">{{ __('home.Exempt') }}</option>
@@ -1735,7 +1743,7 @@ $("#updateinvoicebyidforsaleupdate").click(function(e) {
                                         class="form-control product-totalprice_withodtax"  readonly value="0" min="0" oninput="calculateTotals()"></td>
 
                                 <td><input type="text" name="products[${index}][discound]"
-                                        class="form-control product-discound" value="0" onchange='calculateTotals()' min="0"></td>
+                                        class="form-control product-discound" value="0" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange='calculateTotals()' min="0"></td>
           <td><select class="form-control tax-select" oninput='calculateTotals()' name="products[${index}][tax_rate]">
                             <option value="0.15">15%</option>
                                 <option value="0">{{ __('home.Exempt') }}</option>
@@ -2060,7 +2068,7 @@ function handleBarcode(scanned_barcode) {
 </td>
                                                 <td><input type="text" name="products[${index}][totalprice_withodtax]" class="form-control product-totalprice_withodtax" readonly value="0"></td>
 
-                                                <td><input type="text" name="products[${index}][discound]" class="form-control product-discound" onchange="calculateTotals()" value="0"></td>
+                                                <td><input type="text" name="products[${index}][discound]" class="form-control product-discound" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange="calculateTotals()" value="0"></td>
           <td><select class="form-control tax-select" oninput='calculateTotals()' name="products[${index}][tax_rate]">
                             <option value="0.15">15%</option>
                                 <option value="0">{{ __('home.Exempt') }}</option>
@@ -2534,6 +2542,7 @@ let isSubmitting = false;
 
 $("#formdata").on('submit', function(e) {
     e.preventDefault();
+    if (!window.guardEmployeeDiscountSubmission(this)) return;
 
     // --- 1. التحقق من السعر والكمية لجميع الأصناف ---
     let isValid = true;
@@ -2570,6 +2579,7 @@ $("#formdata").on('submit', function(e) {
     var activeBtnValue = $(document.activeElement).val();
     var finalAction = activeBtnValue ? activeBtnValue : $('#invoice_action').val();
     var myData = new FormData(this);
+    window.clearEmployeeDiscountApprovalFields(this);
     myData.delete('action');
     myData.append('action', finalAction);
 
@@ -2674,7 +2684,9 @@ $("#formdata").on('submit', function(e) {
                     console.log(r)
                     isSubmitting = false;
                     $('#massagesave').modal('hide');
-                    Swal.fire('خطأ', "تعذر الاتصال بالسيرفر", 'error');
+                    const discountError = r.responseJSON?.errors?.discount?.[0]
+                        || r.responseJSON?.errors?.manager_approval?.[0];
+                    Swal.fire('تعذر حفظ الفاتورة', discountError || 'تعذر الاتصال بالسيرفر', 'error');
                 }
             });
         }
@@ -2817,18 +2829,25 @@ $("#printReciept").click(function(e) {
 
 function calculateTotalDiscount() {
     // 1. جلب القيم وتحويلها لأرقام بدقة عالية
-    let discountOnInvoice = parseFloat($('#discound_on_invoice').val() || 0); // القيمة 5
+    let discountOnInvoiceRaw = $('#discound_on_invoice').val() || 0;
     let totalSum = parseFloat(document.getElementById('totalSum').value || 0); // القيمة 35
     let avtsale = parseFloat($('#avtValue').val() || 0.15); // نسبة الضريبة
 
     // 2. حساب الخصم الصافي (قبل الضريبة) بدون تقريب وسيط
     // 5 / 1.15 = 4.347826086956522...
-    let amountBeforeTax = discountOnInvoice / (1 + avtsale);
+    let invoiceDiscountPercent = String(discountOnInvoiceRaw).includes('%');
+    let discountOnInvoice = window.employeeDiscountAmount
+        ? window.employeeDiscountAmount(discountOnInvoiceRaw, $('#invoice_discount_type').val(), totalSum)
+        : (parseFloat(discountOnInvoiceRaw) || 0);
+    let amountBeforeTax = invoiceDiscountPercent ? discountOnInvoice : discountOnInvoice / (1 + avtsale);
 
     // 3. حساب إجمالي الخصومات من الجدول (إن وجدت)
     let tableDiscountTotal = 0;
     document.querySelectorAll('#productsTableBody tr').forEach(r => {
-        let discound = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let price = parseFloat(r.querySelector('.product-price').value) || 0;
+        let qty = parseFloat(r.querySelector('.product-quentity').value) || 0;
+        let field = r.querySelector('.product-discound');
+        let discound = window.employeeDiscountAmount ? window.employeeDiscountAmount(field.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, price * qty) : (parseFloat(field.value) || 0);
         tableDiscountTotal += discound;
     });
 
@@ -2942,7 +2961,8 @@ function calculateTotals() {
         }
 
         let discound_allow_Input = parseFloat($('#discound_allow').val()) || 0.15;
-        let discountInput = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let discountField = r.querySelector('.product-discound');
+        let discountInput = window.employeeDiscountAmount ? window.employeeDiscountAmount(discountField.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, qty * price) : (parseFloat(discountField.value) || 0);
 
         if (discountInput > (qty * price) * discound_allow_Input) {
             Swal.fire({
@@ -3067,7 +3087,8 @@ function calculateTotals_with_tax() {
             r.querySelector('.product-price-tax').style.borderColor = '';
         }
 
-        let discound = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let discountField = r.querySelector('.product-discound');
+        let discound = window.employeeDiscountAmount ? window.employeeDiscountAmount(discountField.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, qty * price) : (parseFloat(discountField.value) || 0);
         let discound_allow_Input = parseFloat($('#discound_allow').val()) || 0.15;
 
         // if (discound > (qty * price) * discound_allow_Input) {
@@ -3295,7 +3316,7 @@ function chooseProduct(code, productcode, name, cost, sale_price, location, avai
                                     class="form-control product-totalprice_withodtax"  readonly value="0" min="0" oninput="calculateTotals()"></td>
 
                             <td><input type="text" name="products[${index}][discound]"
-                                    class="form-control product-discound" value="0" onchange='calculateTotals()' min="0"></td>
+                                    class="form-control product-discound" value="0" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange='calculateTotals()' min="0"></td>
                 <td><select class="form-control tax-select" oninput='calculateTotals()' name="products[${index}][tax_rate]">
                             <option value="0.15">15%</option>
                                 <option value="0">{{ __('home.Exempt') }}</option>

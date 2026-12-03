@@ -1195,6 +1195,15 @@
                         </a>
                     </li>
                     @endcan
+
+                    @can('Manage employee discounts')
+                    <li>
+                        <a class="slide-item" href="{{ route('settings.employee-discounts.index') }}">
+                            <i class="bx bx-purchase-tag-alt" style="margin-left: 5px; margin-right: 5px;"></i>
+                            الخصم المسموح للموظفين
+                        </a>
+                    </li>
+                    @endcan
                 </ul>
             </li>
             @endcan

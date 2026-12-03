@@ -896,12 +896,16 @@ public function importStockExcel(Request $request)
     {
         $customertid = $request->clientnamesearch;
         $avt = Avt::find(1);
+        $vatRate = (float) ($avt->AVT ?? 0.15);
+        $vatRate = $vatRate > 1 ? $vatRate / 100 : $vatRate;
+        $discountApproval = app(\App\Services\EmployeeDiscountPolicy::class)
+            ->authorizeRequest($request, auth()->user(), (int) auth()->user()->branchs_id, $vatRate);
 
         // خصم الفاتورة فقط (بدون ضريبة)؛ خصومات الأصناف تُحفظ في كل صنف
         // الطباعة و PDF يجمعان: خصومات الأصناف + خصم الفاتورة
         $invoiceDiscount = 0;
         if ($request->filled('discound_on_invoice')) {
-            $invoiceDiscount = ((float) $request->discound_on_invoice) / (1 + ($avt->AVT ?? 0));
+            $invoiceDiscount = ((float) $request->discound_on_invoice) / (1 + $vatRate);
         } else {
             $itemsDiscount = collect($request->products ?? [])->sum(function ($p) {
                 return (float) ($p['discound'] ?? 0);
@@ -919,9 +923,12 @@ public function importStockExcel(Request $request)
                 'notes' => $request->notes,
                 'discount' => $invoiceDiscount,
                 'numbershowstatus' => $request->shownumberproduct,
+                'discount_approved_by' => $discountApproval['approved_by'],
+                'discount_approved_at' => $discountApproval['approved_at'],
             ]);
         } else {
             $create_order = offer_price_to_customer::find($request->show_invoice_number_update);
+            abort_unless($create_order && (int) $create_order->branchs_id === (int) auth()->user()->branchs_id, 403);
 
             offer_price_to_customer_items::where('order_id', $request->show_invoice_number_update)->delete();
 
@@ -933,6 +940,8 @@ public function importStockExcel(Request $request)
                 'type' => $request->typeedecument,
                 'discount' => $invoiceDiscount,
                 'numbershowstatus' => $request->shownumberproduct,
+                'discount_approved_by' => $discountApproval['approved_by'],
+                'discount_approved_at' => $discountApproval['approved_at'],
             ]);
         }
 
@@ -1779,7 +1788,33 @@ $data = resource_purchases::where('save', 1)
 
     public function updateproductallDataofferprice(Request $request)
     {
-        offer_price_to_customer_items::where('id', $request->id)->update([
+        $item = offer_price_to_customer_items::findOrFail($request->id);
+        $offer = offer_price_to_customer::findOrFail($item->order_id);
+        $avtRate = (float) (Avt::find(1)->AVT ?? 0.15);
+        $avtRate = $avtRate > 1 ? $avtRate / 100 : $avtRate;
+        $lines = offer_price_to_customer_items::where('order_id', $offer->id)->get()->map(function ($existing) use ($item, $request) {
+            return [
+                'source_id' => $existing->id,
+                'price' => $existing->id === $item->id ? $request->price : $existing->PriceWithoudTax,
+                'quentity' => $existing->id === $item->id ? $request->quentity : $existing->quantity,
+                'discound' => $existing->id === $item->id ? $request->discount : $existing->discount,
+            ];
+        })->all();
+        $policyRequest = new Request(array_merge($request->all(), [
+            'products' => $lines,
+            'discound_on_invoice' => (float) $offer->discount * (1 + $avtRate),
+        ]));
+        $discountApproval = app(\App\Services\EmployeeDiscountPolicy::class)
+            ->authorizeRequest($policyRequest, auth()->user(), (int) $offer->branchs_id, $avtRate);
+        abort_unless((int) $offer->branchs_id === (int) auth()->user()->branchs_id, 403);
+        $normalizedItem = collect($policyRequest->input('products', []))->firstWhere('source_id', $item->id);
+        $request->merge(['discount' => $normalizedItem['discound'] ?? $request->discount]);
+
+        $offer->update([
+            'discount_approved_by' => $discountApproval['approved_by'],
+            'discount_approved_at' => $discountApproval['approved_at'],
+        ]);
+        $item->update([
             'PriceWithoudTax' => $request->price,
             'quantity' => $request->quentity,
             'discount' => $request->discount
@@ -2137,6 +2172,33 @@ public function searchAllInvoicespaginatenew($date)
         $avt = Avt::find(1);
         $orderNo = $request->orderNo;
 
+        $existingItems = $orderNo
+            ? offer_price_to_customer_items::where('order_id', $orderNo)->get()
+            : collect();
+        $discountLines = $existingItems->map(fn ($item) => [
+            'price' => $item->PriceWithoudTax,
+            'quentity' => $item->quantity,
+            'discound' => $item->discount,
+        ])->all();
+        $discountLines[] = [
+            'source_id' => 'new',
+            'price' => $request->saleprice,
+            'quentity' => $request->quentity,
+            'discound' => $request->discount,
+        ];
+        $vatRate = (float) ($avt->AVT ?? 0.15);
+        $vatRate = $vatRate > 1 ? $vatRate / 100 : $vatRate;
+        $offer = $orderNo ? offer_price_to_customer::find($orderNo) : null;
+        abort_unless(!$offer || (int) $offer->branchs_id === (int) auth()->user()->branchs_id, 403);
+        $policyRequest = new Request(array_merge($request->all(), [
+            'products' => $discountLines,
+            'discound_on_invoice' => (float) ($offer->discount ?? 0) * (1 + $vatRate),
+        ]));
+        $discountApproval = app(\App\Services\EmployeeDiscountPolicy::class)
+            ->authorizeRequest($policyRequest, auth()->user(), (int) auth()->user()->branchs_id, $vatRate);
+        $normalizedNewLine = collect($policyRequest->input('products', []))->firstWhere('source_id', 'new');
+        $request->merge(['discount' => $normalizedNewLine['discound'] ?? $request->discount]);
+
         if ($orderNo == null) {
             $order = offer_price_to_customer::create([
                 'customer_id' => $request->clientnamesearch,
@@ -2145,6 +2207,8 @@ public function searchAllInvoicespaginatenew($date)
                 'updated_at' => Carbon::now(),
                 'notes' => $request->notes,
                 'numbershowstatus' => $request->numbershowstatus,
+                'discount_approved_by' => $discountApproval['approved_by'],
+                'discount_approved_at' => $discountApproval['approved_at'],
             ]);
             $orderNo = $order->id;
         } else {
@@ -2159,6 +2223,8 @@ public function searchAllInvoicespaginatenew($date)
 
             offer_price_to_customer::where('id', $orderNo)->update([
                 'notes' => $request->notes,
+                'discount_approved_by' => $discountApproval['approved_by'],
+                'discount_approved_at' => $discountApproval['approved_at'],
             ]);
         }
 

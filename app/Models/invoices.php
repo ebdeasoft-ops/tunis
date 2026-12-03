@@ -63,7 +63,9 @@ class invoices extends Model
        'uuid',
        'p_o',
        'pending_invoice',
-       'vat'
+       'vat',
+       'discount_approved_by',
+       'discount_approved_at'
 ];
 
 

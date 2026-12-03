@@ -48,7 +48,8 @@ use App\Http\Controllers\{
     WarehouseController,
     ContractController,
     EndOfServiceController,
-    CustodyController
+    CustodyController,
+    EmployeeDiscountController
 };
 /*
 |--------------------------------------------------------------------------
@@ -85,6 +86,15 @@ Route::get('/', function () {
 
 // [إصلاح أمني] كل المسارات التالية كانت متاحة بدون تسجيل دخول، تم وضعها داخل auth
 Route::middleware(['auth'])->group(function () {
+    Route::prefix('settings/employee-discounts')->name('settings.employee-discounts.')
+        ->controller(EmployeeDiscountController::class)
+        ->middleware('permission:Manage employee discounts')
+        ->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/branch', 'saveBranch')->name('branch.save');
+            Route::post('/employee/{userId}', 'saveEmployee')->name('employee.save');
+        });
+
     Route::get('leaves/balance-report', [LeaveController::class, 'leaveBalanceReport'])->name('leaves.balance_report');
 
     // مسار الـ Resource يأتي بعده

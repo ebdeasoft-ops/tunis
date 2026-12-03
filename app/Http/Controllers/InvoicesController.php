@@ -2124,10 +2124,12 @@ public function previousSalesUnsentInvoices()
         ];
     }
 
-    private function saveAsDraft(Request $request)
+    private function saveAsDraft(Request $request, array $discountApproval)
     {
-        return DB::transaction(function () use ($request) {
+        return DB::transaction(function () use ($request, $discountApproval) {
             $pData = $this->preparePaymentData($request);
+            $itemsDiscount = collect($request->products ?? [])->sum(fn ($sale) => (float) ($sale['discound'] ?? 0));
+            $invoiceDiscount = max(0, (float) $request->totaldiscound - $itemsDiscount);
 
             $confirmInvoice = temp_invoice::create([
                 'save' => 1,
@@ -2138,7 +2140,8 @@ public function previousSalesUnsentInvoices()
                 'Pay' => $request->payment_type,
                 'status' => Auth::user()->branchs_id == $request->branchs_id ? 0 : 1,
                 'branchs_id' => Auth::user()->branch->id,
-                'discountOnProduct' => $request->totaldiscound - ($request->discound_on_invoice ?? 0),
+                'discountOnProduct' => $itemsDiscount,
+                'discountOnInvoice' => $invoiceDiscount,
                 'discount' => $request->totaldiscound,
                 'Number_of_Quantity' => 0,
                 'note' => $request->notes,
@@ -2151,6 +2154,8 @@ public function previousSalesUnsentInvoices()
                 'Bank_transfer' => $pData['Bank_transfer'],
                 'issue_date' => $pData['issue_date'],
                 'issue_time' => $pData['issue_time'],
+                'discount_approved_by' => $discountApproval['approved_by'],
+                'discount_approved_at' => $discountApproval['approved_at'],
             ]);
 
             foreach ($request->products as $sale) {
@@ -2163,6 +2168,7 @@ public function previousSalesUnsentInvoices()
                     'branch_id' => Auth::user()->branch->id,
                     'Added_Value' => $sale['tax'],
                     'Unit_Price' => $sale['price'],
+                    'Discount_Value' => $sale['discound'],
                     'reamingQuantity' => $productData->numberofpice - $sale['quentity'],
                     'quantity' => $sale['quentity'],
                     'created_at' => $pData['created_at'],
@@ -2175,15 +2181,22 @@ public function previousSalesUnsentInvoices()
 
     public function save_invoice_sale(Request $request)
     {
+        $vatRate = (float) (Avt::find(1)->AVT ?? 0.15);
+        $vatRate = $vatRate > 1 ? $vatRate / 100 : $vatRate;
+        $discountApproval = app(\App\Services\EmployeeDiscountPolicy::class)
+            ->authorizeRequest($request, Auth::user(), (int) Auth::user()->branchs_id, $vatRate);
+
         if ($request->action == 'draft') {
-            $draftId = $this->saveAsDraft($request);
+            $draftId = $this->saveAsDraft($request, $discountApproval);
             return response()->json(['success' => true, 'id' => $draftId, 'message' => 'تم حفظ الفاتورة كمسودة بنجاح']);
         }
 
         // بدء عملية المعاملات المالية الآمنة لضمان عدم تضارب القيود المحاسبية
-        return DB::transaction(function () use ($request) {
+        return DB::transaction(function () use ($request, $discountApproval) {
             $customerId = $request->clientnamesearch;
             $customerData = Customers::find($customerId); // تم تقديم جلب بيانات العميل هنا لحل خطأ الـ Fatal Error
+            $itemsDiscount = collect($request->products ?? [])->sum(fn ($sale) => (float) ($sale['discound'] ?? 0));
+            $invoiceDiscount = max(0, (float) $request->totaldiscound - $itemsDiscount);
 
             $pData = $this->preparePaymentData($request);
             $confirmInvoice = null;
@@ -2198,7 +2211,8 @@ public function previousSalesUnsentInvoices()
                     'Pay' => $request->payment_type,
                     'status' => Auth::user()->branchs_id == $request->branchs_id ? 0 : 1,
                     'branchs_id' => Auth::user()->branch->id,
-                    'discountOnProduct' => $request->totaldiscound - ($request->discound_on_invoice ?? 0),
+                    'discountOnProduct' => $itemsDiscount,
+                    'discountOnInvoice' => $invoiceDiscount,
                     'discount' => $request->totaldiscound,
                     'Number_of_Quantity' => 0,
                     'note' => $request->notes,
@@ -2212,7 +2226,9 @@ public function previousSalesUnsentInvoices()
                     'issue_date' => $pData['issue_date'],
                     'issue_time' => $pData['issue_time'],
                     'p_o' => $request->p_o,
-                    'display_number' => $request->shownumberproduct
+                    'display_number' => $request->shownumberproduct,
+                    'discount_approved_by' => $discountApproval['approved_by'],
+                    'discount_approved_at' => $discountApproval['approved_at'],
                 ]);
             }
 
@@ -6105,6 +6121,28 @@ public function updateproductallDataInvoices(Request $request)
         $productData = products::findOrFail($saleData->product_id);
 
         $InvoiceData = temp_invoice::findOrFail($saleData->invoice_id);
+        $vatRate = (float) ($avtSaleRate->AVT ?? 0.15);
+        $vatRate = $vatRate > 1 ? $vatRate / 100 : $vatRate;
+        $discountLines = temp_sales::where('invoice_id', $saleData->invoice_id)->get()->map(function ($line) use ($saleData, $request) {
+            return [
+                'source_id' => $line->id,
+                'price' => $line->id === $saleData->id ? $request->price : $line->Unit_Price,
+                'quentity' => $line->id === $saleData->id ? $request->quentity : $line->quantity,
+                'discound' => $line->id === $saleData->id ? $request->discount : $line->Discount_Value,
+            ];
+        })->all();
+        $invoiceDiscount = (float) ($InvoiceData->discountOnInvoice ?? 0);
+        if ($invoiceDiscount <= 0 && $InvoiceData->discount > $InvoiceData->discountOnProduct) {
+            $invoiceDiscount = ($InvoiceData->discount - $InvoiceData->discountOnProduct) * (1 + $vatRate);
+        }
+        $policyRequest = new Request(array_merge($request->all(), [
+            'products' => $discountLines,
+            'discound_on_invoice' => $invoiceDiscount,
+        ]));
+        $discountApproval = app(\App\Services\EmployeeDiscountPolicy::class)
+            ->authorizeRequest($policyRequest, Auth::user(), (int) $InvoiceData->branchs_id, $vatRate);
+        $normalizedItem = collect($policyRequest->input('products', []))->firstWhere('source_id', $saleData->id);
+        $request->merge(['discount' => $normalizedItem['discound'] ?? $request->discount]);
 
         // 1. خصم القيم القديمة لحركة البيع المؤقتة من إجمالي الفاتورة المؤقتة
         $priceBeforeOldSale = $InvoiceData->Price - ($saleData->Unit_Price * $saleData->quantity);
@@ -6125,6 +6163,8 @@ public function updateproductallDataInvoices(Request $request)
             'Number_of_Quantity' => $newQuantity,
             'discount' => ($newQuantity == 0) ? 0 : $newDiscount, // حماية تلقائية لتصفير الخصم إذا انعدمت الكمية
             'discountOnProduct' => $request->discount,
+            'discount_approved_by' => $discountApproval['approved_by'],
+            'discount_approved_at' => $discountApproval['approved_at'],
             'updated_at' => Carbon::now(),
         ]);
 

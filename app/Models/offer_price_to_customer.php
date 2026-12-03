@@ -17,6 +17,8 @@ class offer_price_to_customer extends Model
         'numbershowstatus',
         'branchs_id',
         'numbershowstatus'
+        ,'discount_approved_by'
+        ,'discount_approved_at'
     
     ];
   

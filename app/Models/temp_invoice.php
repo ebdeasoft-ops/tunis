@@ -31,7 +31,9 @@ class temp_invoice extends Model
       , 'created_at',
       'update_invoice',
              'p_o',
-             'pending_invoice'
+             'pending_invoice',
+             'discount_approved_by',
+             'discount_approved_at'
 
 ];
 

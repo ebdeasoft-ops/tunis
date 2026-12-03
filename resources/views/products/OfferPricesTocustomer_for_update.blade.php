@@ -954,6 +954,7 @@
 
 @endsection
 @section('js')
+@include('products.partials.employee_discount_guard')
 <script>
 
 
@@ -1704,6 +1705,33 @@ addedvaue_total=((quentity * price)  - discount)*$('#avt_value').val();
                 } else {
                     alert("{{ __('home.sorryerror')}}")
                 }
+            },
+            error: function (xhr) {
+                const errors = xhr.responseJSON?.errors || {};
+                if (!errors.manager_approval) {
+                    Swal.fire('تعذر تعديل التسعيرة', errors.discount?.[0] || "{{ __('home.sorryerror') }}", 'error');
+                    return;
+                }
+
+                window.requestEmployeeDiscountApprovalCredentials().then(function (credentials) {
+                    if (!credentials) return;
+                    $.ajax({
+                        url: url,
+                        type: 'post',
+                        data: {
+                            _token: token_search,
+                            id: id,
+                            quentity: quentity,
+                            discount: discount,
+                            price: price,
+                            unit_pice_update: unit_pice_update,
+                            manager_approval_email: credentials.email,
+                            manager_approval_password: credentials.password
+                        },
+                        success: function () { window.location.reload(); },
+                        error: function () { Swal.fire('تعذر الاعتماد', 'تحقق من صلاحية المدير وكلمة المرور.', 'error'); }
+                    });
+                });
             },
         });
     })

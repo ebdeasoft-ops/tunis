@@ -348,8 +348,9 @@ td .d-flex {
     $avtSaleRate = App\Models\Avt::find(1);
     $avtSaleRate = $avtSaleRate->AVT;
     $system_settings = App\Models\system_setting::find(1);
-
-    $discound_allow = $system_settings->discount_on_invoice;
+    $employeeDiscountLimits = app(App\Services\EmployeeDiscountPolicy::class)
+        ->limits(Auth()->user(), (int) Auth()->user()->branchs_id);
+    $discound_allow = $employeeDiscountLimits['max_discount_percent'];
                                                                                 ?>
                 <input hidden=true class="form-control" id="discound_allow" name="discound_allow"
                     value="{{ $discound_allow / 100 }}">
@@ -357,6 +358,11 @@ td .d-flex {
                 <form enctype="multipart/form-data" method="POST" role="search" name="form-name" id='formdata'
                     autocomplete="off">
                     {{ csrf_field() }}
+                    <input type="hidden" name="manager_approval_email" value="">
+                    <input type="hidden" name="manager_approval_password" value="">
+                    <input type="hidden" id="employee_discount_limit" value="{{ $employeeDiscountLimits['max_discount_percent'] }}">
+                    <input type="hidden" id="employee_discount_approval_threshold" value="{{ $employeeDiscountLimits['manager_approval_threshold'] ?? '' }}">
+                    <input type="hidden" id="employee_discount_vat_rate" value="{{ $avtSaleRate > 1 ? $avtSaleRate / 100 : $avtSaleRate }}">
 
 
 
@@ -1277,6 +1283,7 @@ td .d-flex {
 
 @endsection
 @section('js')
+@include('products.partials.employee_discount_guard')
 <script>
     // صلاحية "عرض سعر الشراء": بدونها لا يظهر سعر الشراء في التنبيهات ولا في خانة السعر
     const CAN_SEE_COST = @can('Show purchase price') true @else false @endcan;
@@ -1381,7 +1388,8 @@ function calculateTotals_with_tax() {
         } else {
             r.querySelector('.product-price-tax').style.borderColor = '';
         }
-        let discound = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let discountField = r.querySelector('.product-discound');
+        let discound = window.employeeDiscountAmount ? window.employeeDiscountAmount(discountField.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, qty * price) : (parseFloat(discountField.value) || 0);
         let discound_allow_Input = parseFloat($('#discound_allow').val()) || 0.15;
 
         if (discound > (qty * price) * discound_allow_Input) {
@@ -1486,14 +1494,21 @@ function quoteTotals() {
     document.querySelectorAll('#productsTableBody tr').forEach(r => {
         let price = parseFloat(r.querySelector('.product-price').value) || 0;
         let qty = parseFloat(r.querySelector('.product-quentity').value) || 0;
-        let disc = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let discountField = r.querySelector('.product-discound');
+        let disc = window.employeeDiscountAmount ? window.employeeDiscountAmount(discountField.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, price * qty) : (parseFloat(discountField.value) || 0);
         subTotal += price * qty;
         itemsDiscount += disc;
     });
 
     // خصم الفاتورة يُدخل شامل الضريبة ويُحفظ بدونها (نفس منطق save_invoice_qutation)
-    let invoiceDiscountWithTax = parseFloat($('#discound_on_invoice').val() || 0) || 0;
-    let invoiceDiscount = parseFloat((invoiceDiscountWithTax / (1 + rate)).toFixed(6));
+    let invoiceRaw = $('#discound_on_invoice').val() || 0;
+    let invoicePercent = String(invoiceRaw).includes('%');
+    let invoiceDiscountWithTax = window.employeeDiscountAmount
+        ? window.employeeDiscountAmount(invoiceRaw, $('#invoice_discount_type').val(), subTotal)
+        : (parseFloat(invoiceRaw) || 0);
+    let invoiceDiscount = invoicePercent
+        ? invoiceDiscountWithTax
+        : parseFloat((invoiceDiscountWithTax / (1 + rate)).toFixed(6));
 
     subTotal = quoteRound2(subTotal);
     let discount = quoteRound2(itemsDiscount + invoiceDiscount);
@@ -1606,7 +1621,7 @@ $("#updateinvoicebyidforsaleupdate").click(function(e) {
                                 class="form-control product-totalprice_withodtax"  readonly value="0" min="0" oninput="calculateTotals()"></td>
 
                         <td><input type="text" name="products[${index}][discound]"
-                                class="form-control product-discound" value="0" onchange='calculateTotals()' min="0"></td>
+                                class="form-control product-discound" value="0" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange='calculateTotals()' min="0"></td>
 
                         <td><input type="text" name="products[${index}][tax]" class="form-control product-tax" value="0" readonly></td>
 
@@ -1952,6 +1967,7 @@ $(document).ready(function() {
 
 $("#formdata").on('submit', function(e) {
     e.preventDefault();
+    if (!window.guardEmployeeDiscountSubmission(this)) return;
 
     // 1. التحقق من صحة المدخلات (المنتج، السعر، والكمية)
     let isValid = true;
@@ -2018,11 +2034,13 @@ $("#formdata").on('submit', function(e) {
 
             $('#massagesave').modal('show');
             var url = "{{ URL::to('save_invoice_qutation') }}";
+            var quotationData = new FormData(form);
+            window.clearEmployeeDiscountApprovalFields(form);
 
             $.ajax({
                 url: url,
                 type: 'post',
-                data: new FormData(form),
+                data: quotationData,
                 cache: false,
                 contentType: false,
                 processData: false,
@@ -2056,13 +2074,15 @@ $("#formdata").on('submit', function(e) {
                         Swal.fire('خطأ', 'حدثت مشكلة أثناء الحفظ', 'error');
                     }
                 },
-                error: function() {
+                error: function(xhr) {
                     // إعادة تفعيل الزر في حال فشل الاتصال بالسيرفر تماماً
                     $('#saveInvoice').prop('disabled', false).html(
                         '<span class="fw-bold tx-18">{{ __("supprocesses.save_data") }}</span>'
                     );
                     $('#massagesave').modal('hide');
-                    Swal.fire('خطأ', 'فشل الاتصال بالسيرفر', 'error');
+                    const discountError = xhr.responseJSON?.errors?.discount?.[0]
+                        || xhr.responseJSON?.errors?.manager_approval?.[0];
+                    Swal.fire('تعذر حفظ التسعيرة', discountError || 'فشل الاتصال بالسيرفر', 'error');
                 }
             });
         }
@@ -2181,7 +2201,7 @@ function addRow() {
                                 class="form-control product-totalprice_withodtax"  readonly value="0" min="0" oninput="calculateTotals()"></td>
 
                         <td><input type="text" name="products[${index}][discound]"
-                                class="form-control product-discound" value="0" onchange='calculateTotals()' min="0"></td>
+                                class="form-control product-discound" value="0" placeholder="مبلغ أو نسبة مثل 5%" title="أدخل مبلغًا أو نسبة مئوية مثل 5%" onchange='calculateTotals()' min="0"></td>
 
                         <td><input type="text" name="products[${index}][tax]" class="form-control product-tax" value="0" readonly></td>
 
@@ -2289,7 +2309,8 @@ function calculateTotals() {
 
 
         let discound_allow_Input = parseFloat($('#discound_allow').val()) || 0.15;
-        let discountInput = parseFloat(r.querySelector('.product-discound').value) || 0;
+        let discountField = r.querySelector('.product-discound');
+        let discountInput = window.employeeDiscountAmount ? window.employeeDiscountAmount(discountField.value, r.querySelector('[name*="discount_type"], .discount-type')?.value, qty * price) : (parseFloat(discountField.value) || 0);
 
         if (discountInput > (qty * price) * discound_allow_Input) {
             Swal.fire({

@@ -2755,7 +2755,33 @@
                         },
                         error: function(response) {
                             console.log(response)
-                            alert("{{ __('home.sorryerror') }}")
+                            const errors = response.responseJSON?.errors || {};
+                            if (errors.manager_approval) {
+                                Swal.fire({
+                                    title: 'موافقة المدير مطلوبة',
+                                    html: '<input id="discount-manager-email" class="swal2-input" type="email" placeholder="بريد المدير"><input id="discount-manager-password" class="swal2-input" type="password" placeholder="كلمة مرور المدير">',
+                                    showCancelButton: true,
+                                    confirmButtonText: 'اعتماد ومتابعة',
+                                    cancelButtonText: 'إلغاء',
+                                    preConfirm: function () {
+                                        const email = document.getElementById('discount-manager-email').value.trim();
+                                        const password = document.getElementById('discount-manager-password').value;
+                                        if (!email || !password) { Swal.showValidationMessage('أدخل بيانات المدير.'); return false; }
+                                        return { email, password };
+                                    }
+                                }).then(function (result) {
+                                    if (!result.isConfirmed) return;
+                                    $.ajax({
+                                        url: url,
+                                        type: 'post',
+                                        data: { _token: token_search, id: id, quentity: quentity, avt: avt, discount: discount, price: price, manager_approval_email: result.value.email, manager_approval_password: result.value.password },
+                                        success: function () { window.location.reload(); },
+                                        error: function () { Swal.fire('تعذر الاعتماد', 'تحقق من صلاحية المدير وكلمة المرور.', 'error'); }
+                                    });
+                                });
+                                return;
+                            }
+                            Swal.fire('تعذر تعديل الصنف', errors.discount?.[0] || "{{ __('home.sorryerror') }}", 'error');
 
                         }
                     });

@@ -83,6 +83,16 @@
 
 <br>
 <br>
+<a href="{{ route('admin.itemcard.generate_barcode', $product->id) }}"
+   target="_blank"
+   class="btn btn-info btn-sm d-inline-flex align-items-center shadow-sm"
+   style="padding: 6px 15px; border-radius: 4px; font-weight: 600; gap: 5px;"
+   title="طباعة ملصق الباركود">
+    <i class="fas fa-barcode"></i> طباعة باركود
+</a>
+
+<br>
+<br>
                                                                                                                                 @can('System setting')
 
                                                         <a class="modal-effect btn btn-sm btn-danger "  data-effect="effect-scale" data-id="{{ $product->id }}"  data-toggle="modal" href="#delete_quotation" title="تعديل طريقة الدفع">{{ __('home.delete') }}

@@ -5,16 +5,25 @@
     عدد النسخ الافتراضي يمكن تمريره في الرابط: ?qty=10
 --}}
 @php
-    $labels = collect([$data])->map(function ($p) {
+    // نسبة الضريبة من إعدادات النظام (قد تكون محفوظة 15 أو 0.15)
+    $avtRow  = \App\Models\Avt::find(1);
+    $taxRate = (float) ($avtRow->AVT ?? 15);
+    $taxRate = $taxRate > 1 ? $taxRate / 100 : $taxRate;
+
+    $labels = collect([$data])->map(function ($p) use ($taxRate) {
+        $price = is_numeric($p->sale_price) ? round((float) $p->sale_price * (1 + $taxRate), 2) : null;
         return [
             'name'  => (string) ($p->product_name ?: $p->name_en),
             'code'  => (string) ($p->Product_Code ?: ($p->refnumber ?: $p->id)),
-            'price' => $p->sale_price,
+            'price' => $price, // السعر شامل الضريبة
             'qty'   => max(1, (int) request('qty', 1)),
         ];
     })->filter(fn ($l) => $l['code'] !== '')->values();
 
     $currency = 'ر.س';
+
+    // شعار الشركة من إعدادات النظام
+    $logoUrl = (defined('camplogo') && camplogo) ? asset('assets/img/brand/' . camplogo) : null;
 @endphp
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -101,8 +110,31 @@
             transform: translate(var(--ox), var(--oy));
         }
 
-        .l-name {
+        .l-head {
             width: 100%;
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 1mm;
+            min-width: 0;
+        }
+        .l-logo {
+            height: var(--logo-h, 4mm);
+            width: auto;
+            max-width: 35%;
+            object-fit: contain;
+            flex: 0 0 auto;
+            /* الطابعة الحرارية أبيض وأسود فقط */
+            filter: grayscale(1) contrast(1.3);
+        }
+        .hide-logo .l-logo { display: none; }
+        .hide-name.hide-logo .l-head { display: none; }
+
+        .l-name {
+            flex: 1 1 0%;
+            min-width: 0;
+            max-width: 100%;
             text-align: center;
             font-size: var(--fs-name);
             font-weight: 700;
@@ -112,7 +144,6 @@
             -webkit-line-clamp: var(--name-lines);
             overflow: hidden;
             word-break: break-word;
-            flex: 0 0 auto;
         }
 
         .l-bar {
@@ -253,9 +284,10 @@
     <label>إزاحة أفقية (مم) <input type="number" id="ox" step="0.25" min="-5" max="5" value="0"></label>
     <label>إزاحة رأسية (مم) <input type="number" id="oy" step="0.25" min="-5" max="5" value="0"></label>
 
+    <label class="inline"><input type="checkbox" id="showLogo" @if(!$logoUrl) disabled title="لا يوجد شعار في إعدادات النظام" @endif> اللوجو</label>
     <label class="inline"><input type="checkbox" id="showName" checked> اسم المنتج</label>
     <label class="inline"><input type="checkbox" id="showCode" checked> رقم الباركود</label>
-    <label class="inline"><input type="checkbox" id="showPrice" checked> السعر</label>
+    <label class="inline"><input type="checkbox" id="showPrice" checked> السعر (شامل الضريبة)</label>
 
     <button type="button" class="btn btn-print" id="printBtn">🖨️ طباعة</button>
     <a href="{{ url()->previous() }}" class="btn btn-back">رجوع</a>
@@ -277,6 +309,7 @@
 
     const LABELS   = @json($labels);
     const CURRENCY = @json($currency);
+    const LOGO_URL = @json($logoUrl);
     const STORE_KEY = 'barcode-print-settings-v1';
 
     const $ = (id) => document.getElementById(id);
@@ -284,7 +317,7 @@
         size: $('size'), cw: $('cw'), ch: $('ch'), customBox: $('customBox'),
         format: $('format'), dpi: $('dpi'), copies: $('copies'),
         ox: $('ox'), oy: $('oy'),
-        showName: $('showName'), showCode: $('showCode'), showPrice: $('showPrice'),
+        showLogo: $('showLogo'), showName: $('showName'), showCode: $('showCode'), showPrice: $('showPrice'),
         sheet: $('sheet'), warn: $('warn'), dynPage: $('dyn-page'),
     };
 
@@ -293,14 +326,15 @@
         try {
             const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
             ['size', 'cw', 'ch', 'format', 'dpi', 'ox', 'oy'].forEach(k => { if (s[k] != null) els[k].value = s[k]; });
-            ['showName', 'showCode', 'showPrice'].forEach(k => { if (s[k] != null) els[k].checked = s[k]; });
+            ['showLogo', 'showName', 'showCode', 'showPrice'].forEach(k => { if (s[k] != null) els[k].checked = s[k]; });
+            if (!LOGO_URL) els.showLogo.checked = false;
         } catch (e) { /* تجاهل */ }
     }
     function saveSettings() {
         try {
             const s = {};
             ['size', 'cw', 'ch', 'format', 'dpi', 'ox', 'oy'].forEach(k => s[k] = els[k].value);
-            ['showName', 'showCode', 'showPrice'].forEach(k => s[k] = els[k].checked);
+            ['showLogo', 'showName', 'showCode', 'showPrice'].forEach(k => s[k] = els[k].checked);
             localStorage.setItem(STORE_KEY, JSON.stringify(s));
         } catch (e) { /* تجاهل */ }
     }
@@ -328,6 +362,7 @@
         root.setProperty('--fs-name', clamp(h * 0.10, 1.9, 4).toFixed(2) + 'mm');
         root.setProperty('--fs-foot', clamp(h * 0.085, 1.8, 3.4).toFixed(2) + 'mm');
         root.setProperty('--name-lines', h >= 30 ? 2 : 1);
+        root.setProperty('--logo-h', clamp(h * 0.16, 3, 9).toFixed(2) + 'mm');
         root.setProperty('--ox', (parseFloat(els.ox.value) || 0) + 'mm');
         root.setProperty('--oy', (parseFloat(els.oy.value) || 0) + 'mm');
         // مقاس الصفحة الفعلي للطابعة
@@ -387,6 +422,7 @@
         const pad = clamp(h * 0.04, 0.8, 2.5);
 
         els.sheet.className = 'sheet'
+            + (els.showLogo.checked && LOGO_URL ? '' : ' hide-logo')
             + (els.showName.checked ? '' : ' hide-name')
             + (els.showCode.checked ? '' : ' hide-code')
             + (els.showPrice.checked ? '' : ' hide-price');
@@ -411,7 +447,10 @@
                 label.className = 'label';
                 label.innerHTML =
                     '<div class="label-inner">' +
-                        '<div class="l-name"></div>' +
+                        '<div class="l-head">' +
+                            (LOGO_URL ? '<img class="l-logo" alt="">' : '') +
+                            '<div class="l-name"></div>' +
+                        '</div>' +
                         '<div class="l-bar"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>' +
                         '<div class="l-foot' + (showPrice ? ' with-price' : '') + '">' +
                             '<span class="l-code"></span>' +
@@ -419,6 +458,7 @@
                         '</div>' +
                     '</div>';
                 label.querySelector('.l-name').textContent = item.name;
+                if (LOGO_URL) label.querySelector('.l-logo').src = LOGO_URL;
                 label.querySelector('.l-code').textContent = item.code;
                 label.querySelector('.l-price').textContent = priceText;
 
@@ -440,17 +480,27 @@
     }
 
     /* ---------- الأحداث ---------- */
-    ['size', 'cw', 'ch', 'format', 'dpi', 'copies', 'ox', 'oy', 'showName', 'showCode', 'showPrice']
+    ['size', 'cw', 'ch', 'format', 'dpi', 'copies', 'ox', 'oy', 'showLogo', 'showName', 'showCode', 'showPrice']
         .forEach(k => els[k].addEventListener(els[k].type === 'checkbox' || els[k].tagName === 'SELECT' ? 'change' : 'input', render));
 
-    $('printBtn').addEventListener('click', () => { render(); window.print(); });
+    // انتظار تحميل الشعار قبل الطباعة حتى لا يطبع فارغاً
+    function printWhenReady() {
+        render();
+        const imgs = Array.from(els.sheet.querySelectorAll('img')).filter(i => !i.complete);
+        if (!imgs.length) { window.print(); return; }
+        let left = imgs.length;
+        const done = () => { if (--left === 0) window.print(); };
+        imgs.forEach(i => { i.addEventListener('load', done, { once: true }); i.addEventListener('error', done, { once: true }); });
+    }
+
+    $('printBtn').addEventListener('click', printWhenReady);
 
     loadSettings();
     render();
 
     // طباعة تلقائية عند فتح الصفحة بـ ?autoprint=1
     if (new URLSearchParams(location.search).get('autoprint') === '1') {
-        window.addEventListener('load', () => setTimeout(() => window.print(), 300));
+        window.addEventListener('load', () => setTimeout(printWhenReady, 300));
     }
 })();
 </script>

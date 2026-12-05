@@ -26,10 +26,12 @@
                                                         <th style="font-size: 15px" class="border-bottom-0" style="text-align:center">{{__('home.groups')}}</th>
                                                         <th style="font-size: 15px" class="border-bottom-0">{{__('home.productlocation')}}</th>
                                                         <th style="font-size: 15px" class="border-bottom-0">{{__('home.quantity')}}</th>
-                                                                                                                                @can('System setting')
+                                                                                                                                @can('Show purchase price')
 
                                                         <th style="font-size: 13px" class="border-bottom-0">{{__('home.purchaseproductwithouttax')}}</th>
                                                         <th style="font-size: 13px" class="border-bottom-0">{{__('home.average_cost')}}</th>
+                                                        @endcan
+                                                        @can('System setting')
 
                                                         <th style="font-size: 13px" class="border-bottom-0">{{__('home.Wholesale_price')}}</th>
                                                                                                                                                                                         @endcan
@@ -60,10 +62,12 @@
                                                         <td id="tableData" style=""  data-target="numberofpice">{{ $product->product_group_data->group_ar }}</td>
                                                         <td id="tableData" style=""  data-target="numberofpice">{{ $product->Product_Location }}</td>
                                                         <td id="tableData" style=""  data-target="numberofpice">{{ $product->numberofpice }}</td>
-                                                                        @can('System setting')
+                                                                        @can('Show purchase price')
 
                                                         <td id="tableData" style=""  data-target="numberofpice">{{ $product->purchasingـprice }}</td>
                                                         <td id="tableData" style=""  data-target="numberofpice">{{ $product->average_cost }}</td>
+                                                        @endcan
+                                                        @can('System setting')
 
                                                                         <td id="tableData"  data-target="numberofpice">{{ $product->Wholesale_price }}</td>
                                                                         @endcan

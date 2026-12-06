@@ -17,6 +17,7 @@
             'code'  => (string) ($p->Product_Code ?: ($p->refnumber ?: $p->id)),
             'price' => $price, // السعر شامل الضريبة
             'qty'   => max(1, (int) request('qty', 1)),
+            'loc'   => trim((string) ($p->Product_Location ?? '')),
         ];
     })->filter(fn ($l) => $l['code'] !== '')->values();
 
@@ -44,7 +45,6 @@
             --oy: 0mm;          /* إزاحة رأسية لمعايرة الطابعة */
             --fs-name: 2.5mm;
             --fs-foot: 2.1mm;
-            --name-lines: 1;
             --zoom: 2;          /* تكبير المعاينة على الشاشة فقط */
         }
 
@@ -138,12 +138,17 @@
             text-align: center;
             font-size: var(--fs-name);
             font-weight: 700;
-            line-height: 1.15;
-            display: -webkit-box;
-            -webkit-box-orient: vertical;
-            -webkit-line-clamp: var(--name-lines);
-            overflow: hidden;
-            word-break: break-word;
+            /* ارتفاع سطر كافٍ للحروف العربية الصاعدة والنازلة والتشكيل */
+            line-height: 1.35;
+            padding: 0.1mm 0;
+            /* الاسم يظهر كاملاً ويلتف على أسطر جديدة دون اختصار */
+            display: block;
+            white-space: normal;
+            overflow: visible;
+            overflow-wrap: anywhere;
+            word-break: normal;
+            text-overflow: clip;
+            hyphens: none;
         }
 
         .l-bar {
@@ -167,19 +172,25 @@
             display: flex;
             align-items: baseline;
             justify-content: center;
-            gap: 1.5mm;
+            gap: 1.2mm;
             font-size: var(--fs-foot);
-            line-height: 1.1;
+            line-height: 1.3;
             white-space: nowrap;
         }
-        .l-foot.with-price { justify-content: space-between; }
+        .l-foot.spread { justify-content: space-between; }
+        .l-loc {
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            font-weight: 700;
+        }
+        .l-loc .k { font-weight: 400; }
         .l-code {
             direction: ltr;
             font-family: "Courier New", Consolas, monospace;
             font-weight: 700;
-            letter-spacing: 0.15mm;
-            overflow: hidden;
-            text-overflow: clip;
+            letter-spacing: 0.1mm;
+            flex-shrink: 0;
         }
         .l-price {
             font-weight: 800;
@@ -189,7 +200,8 @@
 
         .hide-name .l-name,
         .hide-code .l-code,
-        .hide-price .l-price { display: none; }
+        .hide-price .l-price,
+        .hide-loc .l-loc { display: none; }
 
         .empty { padding: 40px; text-align: center; color: #6c757d; font-size: 16px; }
 
@@ -288,6 +300,7 @@
     <label class="inline"><input type="checkbox" id="showName" checked> اسم المنتج</label>
     <label class="inline"><input type="checkbox" id="showCode" checked> رقم الباركود</label>
     <label class="inline"><input type="checkbox" id="showPrice" checked> السعر (شامل الضريبة)</label>
+    <label class="inline"><input type="checkbox" id="showLoc" checked> موقع المنتج</label>
 
     <button type="button" class="btn btn-print" id="printBtn">🖨️ طباعة</button>
     <a href="{{ url()->previous() }}" class="btn btn-back">رجوع</a>
@@ -317,7 +330,7 @@
         size: $('size'), cw: $('cw'), ch: $('ch'), customBox: $('customBox'),
         format: $('format'), dpi: $('dpi'), copies: $('copies'),
         ox: $('ox'), oy: $('oy'),
-        showLogo: $('showLogo'), showName: $('showName'), showCode: $('showCode'), showPrice: $('showPrice'),
+        showLogo: $('showLogo'), showName: $('showName'), showCode: $('showCode'), showPrice: $('showPrice'), showLoc: $('showLoc'),
         sheet: $('sheet'), warn: $('warn'), dynPage: $('dyn-page'),
     };
 
@@ -326,7 +339,7 @@
         try {
             const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
             ['size', 'cw', 'ch', 'format', 'dpi', 'ox', 'oy'].forEach(k => { if (s[k] != null) els[k].value = s[k]; });
-            ['showLogo', 'showName', 'showCode', 'showPrice'].forEach(k => { if (s[k] != null) els[k].checked = s[k]; });
+            ['showLogo', 'showName', 'showCode', 'showPrice', 'showLoc'].forEach(k => { if (s[k] != null) els[k].checked = s[k]; });
             if (!LOGO_URL) els.showLogo.checked = false;
         } catch (e) { /* تجاهل */ }
     }
@@ -334,7 +347,7 @@
         try {
             const s = {};
             ['size', 'cw', 'ch', 'format', 'dpi', 'ox', 'oy'].forEach(k => s[k] = els[k].value);
-            ['showLogo', 'showName', 'showCode', 'showPrice'].forEach(k => s[k] = els[k].checked);
+            ['showLogo', 'showName', 'showCode', 'showPrice', 'showLoc'].forEach(k => s[k] = els[k].checked);
             localStorage.setItem(STORE_KEY, JSON.stringify(s));
         } catch (e) { /* تجاهل */ }
     }
@@ -353,16 +366,40 @@
     }
 
     const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
+    const baseNameFs = (h) => clamp(h * 0.10, 1.9, 4);   // 2.5mm لملصق 25mm
+    const MIN_NAME_FS = 1.7;                              // أصغر خط مقروء للاسم (≈ 4.8pt)
+
+    /**
+     * يوازن الملصق: يبقى الاسم كاملاً، ويُصغَّر خطه تدريجياً فقط إذا ضاقت مساحة
+     * الباركود عن الحد الأدنى المقروء. يُرجع حجم الخط المختار وهل كل شيء داخل الحدود.
+     */
+    function fitLabel(label, h) {
+        const inner = label.querySelector('.label-inner');
+        const bar = label.querySelector('.l-bar');
+        const name = label.querySelector('.l-name');
+        const pxPerMm = label.clientHeight / h;
+        const fits = (minBarMm) =>
+            bar.clientHeight >= minBarMm * pxPerMm && inner.scrollHeight <= inner.clientHeight + 1;
+
+        let fs = baseNameFs(h);
+        const set = () => label.style.setProperty('--fs-name', fs.toFixed(2) + 'mm');
+        set();
+        if (!name || name.offsetParent === null) return { fs, ok: fits(4) };
+
+        const idealBar = Math.max(6, h * 0.28);   // ارتفاع مريح للباركود
+        const hardBar  = Math.max(4, h * 0.18);   // أدنى ارتفاع مقبول للمسح
+        while (!fits(idealBar) && fs > MIN_NAME_FS) { fs = Math.max(MIN_NAME_FS, fs - 0.1); set(); }
+        return { fs, ok: fits(hardBar) };
+    }
 
     function applyDimensions(w, h) {
         const root = document.documentElement.style;
         root.setProperty('--w', w + 'mm');
         root.setProperty('--h', h + 'mm');
         root.setProperty('--pad', clamp(h * 0.04, 0.8, 2.5).toFixed(2) + 'mm');
-        root.setProperty('--fs-name', clamp(h * 0.10, 1.9, 4).toFixed(2) + 'mm');
-        root.setProperty('--fs-foot', clamp(h * 0.085, 1.8, 3.4).toFixed(2) + 'mm');
-        root.setProperty('--name-lines', h >= 30 ? 2 : 1);
-        root.setProperty('--logo-h', clamp(h * 0.16, 3, 9).toFixed(2) + 'mm');
+        root.setProperty('--fs-name', baseNameFs(h).toFixed(2) + 'mm');
+        root.setProperty('--fs-foot', clamp(h * 0.08, 1.8, 3.4).toFixed(2) + 'mm');
+        root.setProperty('--logo-h', clamp(h * 0.14, 3, 8).toFixed(2) + 'mm');
         root.setProperty('--ox', (parseFloat(els.ox.value) || 0) + 'mm');
         root.setProperty('--oy', (parseFloat(els.oy.value) || 0) + 'mm');
         // مقاس الصفحة الفعلي للطابعة
@@ -416,6 +453,19 @@
         return (isNaN(n) ? p : n.toFixed(2)) + ' ' + CURRENCY;
     }
 
+    // موازنة كل منتج مرة واحدة ثم تطبيق نفس الخط على كل نسخه
+    function fitAll(h) {
+        const tooLong = [];
+        LABELS.forEach((item, idx) => {
+            const copies = els.sheet.querySelectorAll('.label[data-item="' + idx + '"]');
+            if (!copies.length) return;
+            const r = fitLabel(copies[0], h);
+            copies.forEach(c => c.style.setProperty('--fs-name', r.fs.toFixed(2) + 'mm'));
+            if (!r.ok) tooLong.push(item.name);
+        });
+        return tooLong;
+    }
+
     function render() {
         const { w, h } = getSize();
         applyDimensions(w, h);
@@ -437,10 +487,12 @@
         const tight = new Set();
         const frag = document.createDocumentFragment();
 
-        LABELS.forEach(item => {
+        LABELS.forEach((item, idx) => {
             const count = copiesOverride > 0 ? copiesOverride : item.qty;
             const priceText = formatPrice(item.price);
             const showPrice = els.showPrice.checked && priceText !== '';
+            const showLoc = els.showLoc.checked && item.loc !== '';
+            const spread = (showPrice || showLoc);
 
             for (let i = 0; i < count; i++) {
                 const label = document.createElement('div');
@@ -452,8 +504,9 @@
                             '<div class="l-name"></div>' +
                         '</div>' +
                         '<div class="l-bar"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>' +
-                        '<div class="l-foot' + (showPrice ? ' with-price' : '') + '">' +
+                        '<div class="l-foot' + (spread ? ' spread' : '') + '">' +
                             '<span class="l-code"></span>' +
+                            '<span class="l-loc"><span class="k">م:</span> <bdi></bdi></span>' +
                             '<span class="l-price"></span>' +
                         '</div>' +
                     '</div>';
@@ -461,6 +514,9 @@
                 if (LOGO_URL) label.querySelector('.l-logo').src = LOGO_URL;
                 label.querySelector('.l-code').textContent = item.code;
                 label.querySelector('.l-price').textContent = priceText;
+                label.querySelector('.l-loc bdi').textContent = item.loc;
+                if (!showLoc) label.querySelector('.l-loc').style.display = 'none';
+                label.dataset.item = idx;
 
                 if (!drawBarcode(label.querySelector('svg'), item.code, w, pad)) tight.add(item.code);
                 frag.appendChild(label);
@@ -469,18 +525,24 @@
 
         els.sheet.appendChild(frag);
 
-        if (tight.size) {
-            els.warn.textContent = 'تنبيه: الكود (' + Array.from(tight).join('، ') +
-                ') طويل بالنسبة لعرض الملصق وقد يصعب على القارئ مسحه. اختر ملصقاً أعرض أو كوداً أقصر.';
-            els.warn.classList.add('show');
-        } else {
-            els.warn.classList.remove('show');
+        const tooLong = fitAll(h);
+
+        const msgs = [];
+        if (tooLong.length) {
+            msgs.push('تنبيه: اسم المنتج (' + tooLong.join('، ') + ') طويل جداً لهذا المقاس؛ ' +
+                'أخفِ اللوجو أو الموقع، أو اختر ملصقاً أكبر.');
         }
+        if (tight.size) {
+            msgs.push('تنبيه: الكود (' + Array.from(tight).join('، ') +
+                ') طويل بالنسبة لعرض الملصق وقد يصعب على القارئ مسحه. اختر ملصقاً أعرض أو كوداً أقصر.');
+        }
+        els.warn.textContent = msgs.join(' — ');
+        els.warn.classList.toggle('show', msgs.length > 0);
         saveSettings();
     }
 
     /* ---------- الأحداث ---------- */
-    ['size', 'cw', 'ch', 'format', 'dpi', 'copies', 'ox', 'oy', 'showLogo', 'showName', 'showCode', 'showPrice']
+    ['size', 'cw', 'ch', 'format', 'dpi', 'copies', 'ox', 'oy', 'showLogo', 'showName', 'showCode', 'showPrice', 'showLoc']
         .forEach(k => els[k].addEventListener(els[k].type === 'checkbox' || els[k].tagName === 'SELECT' ? 'change' : 'input', render));
 
     // انتظار تحميل الشعار قبل الطباعة حتى لا يطبع فارغاً
@@ -489,7 +551,7 @@
         const imgs = Array.from(els.sheet.querySelectorAll('img')).filter(i => !i.complete);
         if (!imgs.length) { window.print(); return; }
         let left = imgs.length;
-        const done = () => { if (--left === 0) window.print(); };
+        const done = () => { if (--left === 0) { fitAll(getSize().h); window.print(); } };
         imgs.forEach(i => { i.addEventListener('load', done, { once: true }); i.addEventListener('error', done, { once: true }); });
     }
 
@@ -497,6 +559,13 @@
 
     loadSettings();
     render();
+
+    // إعادة الموازنة بعد تحميل الشعار لأن عرضه يؤثر على التفاف الاسم
+    if (LOGO_URL) {
+        const pre = new Image();
+        pre.onload = () => { if (els.showLogo.checked) render(); };
+        pre.src = LOGO_URL;
+    }
 
     // طباعة تلقائية عند فتح الصفحة بـ ?autoprint=1
     if (new URLSearchParams(location.search).get('autoprint') === '1') {

@@ -187,9 +187,12 @@
         .l-loc .k { font-weight: 400; }
         .l-code {
             direction: ltr;
-            font-family: "Courier New", Consolas, monospace;
-            font-weight: 700;
-            letter-spacing: 0.1mm;
+            /* رقم الصنف: أكبر وأعرض ليُقرأ بسهولة على الطابعة الحرارية */
+            font-family: Arial, Tahoma, sans-serif;
+            font-size: calc(var(--fs-foot) * 1.5);
+            font-weight: 800;
+            letter-spacing: 0.15mm;
+            line-height: 1.15;
             flex-shrink: 0;
         }
         .l-price {
